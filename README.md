@@ -135,7 +135,7 @@ Creates a `TracerProvider` with:
 
 - AWS X-Ray ID generator (`AWSXRayIdGenerator`)
 - OTLP HTTP trace exporter (optional, when `OPENTELEMETRY_COLLECTOR_HTTP_TRACES` is set)
-- one process-wide `AsyncLocalStorageContextManager`, installed on first construction when no other context manager is registered (kept for the process lifetime)
+- one process-wide `AsyncLocalStorageContextManager`, installed on construction when no other context manager is registered, and re-installed after an external disable (e.g. `NodeSDK.shutdown()` → `context.disable()`)
 - the configured trace sampler (default `parentbased_always_on`, the SDK default)
 - Service resource attributes (name, version, hostname, plus the opt-in instance id, deployment environment and custom attributes, on top of the SDK default `telemetry.sdk.*` attributes)
 - the opt-in OpenTelemetry `diag` bridge when `OPENTELEMETRY_DIAG_LOG_LEVEL` is set (see [Diagnostic logging](#diagnostic-logging))
@@ -156,7 +156,7 @@ span.end();
 - `startSpan(name, parentSpan?, options?)` — Creates a span and returns the SDK `Span` from `@opentelemetry/sdk-trace`. Span names are sanitized to `[a-zA-Z0-9-_/]`. `parentSpan` accepts any API `Span` (for example from `trace.getSpan(context)` or `trace.wrapSpanContext(...)`), so callers need no cast. `options` is the full OpenTelemetry API `SpanOptions`: `kind`, `attributes`, `links`, `startTime` and `root`. `links` and `startTime` can only be set at span creation, not afterwards; `attributes` can also be added after creation with `span.setAttribute(...)`. When neither `parentSpan` nor `options` is given, the span is `SpanKind.INTERNAL` and carries `http.request.method=BACKEND` and a synthetic `http.route` attribute with the value `${serviceName}-${version}-${sanitizedSpanName}`. Passing a `parentSpan`, an `options` object (e.g. `{ kind: SpanKind.SERVER }`), or both forwards them to the OpenTelemetry SDK instead and skips those synthetic attributes, because the caller then describes the span itself. Generic HTTP dashboards that group by `http.request.method`/`http.route` count these spans as `BACKEND` requests with a synthetic route; this is intentional and consumed by otel-light.
 - `static updateHttpHeader<T extends object = Record<string, string>>(context, headers?)` — Injects the W3C trace context of `context` into an HTTP headers object for propagation to downstream services, and returns that same object (a new one when omitted). Only `traceparent` and `tracestate` are injected: the propagation context is built from the span alone, so baggage and other active-context values are **not** propagated and an existing `baggage` header is left untouched.
 - `shutdown()` — Flushes buffered spans and shuts the tracer provider down. Idempotent.
-- `forceFlush()` — Flushes buffered spans to the collector without shutting the provider down; resolves immediately when no collector is configured. Use it at checkpoints in short-lived jobs and serverless handlers.
+- `forceFlush()` — Flushes buffered spans to the collector without shutting the provider down; resolves immediately when no collector is configured or after `shutdown()`. Use it at checkpoints in short-lived jobs and serverless handlers.
 
 ```typescript
 import { SpanKind } from "@opentelemetry/api";
@@ -239,7 +239,7 @@ moduleLog.info("Hello world");
 - `getLogLevel()` — Returns the current minimum log level (`info` by default).
 - `createModuleLogger(moduleName)` — Creates a `ModuleLogger` scoped to a module name. The logger reads `getConsoleMode()` and `getLogLevel()` at emit time, so it follows the configured mode and level even when it is created before `initOTel()`, and a re-initialisation changes the behaviour of existing loggers.
 - `shutdown()` — Flushes buffered log records and shuts the logger provider down. Idempotent. No-op when no logs endpoint is configured. Queued in call order with `initOTel()`.
-- `forceFlush()` — Flushes buffered log records to the collector without shutting the provider down; resolves immediately when no logger provider exists. Use it at checkpoints in short-lived jobs and serverless handlers.
+- `forceFlush()` — Flushes buffered log records to the collector without shutting the provider down; resolves immediately when no logger provider exists, including after `shutdown()`. Use it at checkpoints in short-lived jobs and serverless handlers.
 
 **Batch tunables and loss window**
 
@@ -413,7 +413,7 @@ These defaults are unchanged: existing metric names keep working.
 - `createObservableUpDownCounter(key, callback, options?)` — Creates an `ObservableUpDownCounter` named `${serviceName}.${key}` with a callback, for values that can increase or decrease (for example queue/backlog sizes). `callback` is `(observableResult) => void`; the instrument options are forwarded.
 - `getMeter()` — Returns the underlying OTel `Meter` for advanced instruments. Instruments created through it are exported exactly as named, without the `${serviceName}.` prefix.
 - `shutdown()` — Flushes buffered metrics and shuts the meter provider down. Idempotent.
-- `forceFlush()` — Flushes buffered metrics to the collector without shutting the meter provider down; resolves immediately when no collector is configured. Use it at checkpoints in short-lived jobs and serverless handlers.
+- `forceFlush()` — Flushes buffered metrics to the collector without shutting the meter provider down; resolves immediately when no collector is configured or after `shutdown()`. Use it at checkpoints in short-lived jobs and serverless handlers.
 
 ## Provider lifecycle
 
@@ -425,7 +425,7 @@ OpenTelemetry's global API accepts one provider per signal per process, and the 
 - **Single-instance contract for tracer and meter.** `StandardTracer` and `StandardMeter` are configured once, in their constructor; they have no re-initialisation method. Create one per process. A second instance keeps working locally but never replaces the global provider — only `StandardLogger` supports re-initialisation.
 - **Serialised init/shutdown (`StandardLogger`).** `initOTel()` and `shutdown()` run through one promise queue, in call order, and never interleave. An init queued while a shutdown is in flight waits for it, then creates and registers its provider; a shutdown queued behind an init shuts the provider created by that init. The queue survives validation failures (only the failing operation rejects), and `forceFlush()` is non-terminal: it never changes the lifecycle state or the global registration.
 - **Shutdown.** `shutdown()` flushes pending telemetry, shuts the provider down and is idempotent. If the instance owns the global provider, it also calls `trace.disable()` / `logs.disable()` / `metrics.disable()`, returning the global API to Noop and allowing a later instance to register again. Shutting down a non-owner leaves the global provider untouched. After `StandardLogger.shutdown()`, `getLogger()` is `undefined`.
-- **Context propagation.** One `AsyncLocalStorageContextManager` is installed per process on the first `StandardTracer` construction, only when no other context manager is registered. It stays active for the process lifetime (it is never disabled), so re-initialisation keeps working.
+- **Context propagation.** A `StandardTracer` installs one process-wide `AsyncLocalStorageContextManager` on construction, only when no other context manager is registered. An externally registered manager is never replaced (a warning is logged once). The guard is derived from the live global state, so if the manager is disabled externally (for example `NodeSDK.shutdown()` → `context.disable()`), the next `StandardTracer` construction re-installs it and span/context correlation keeps working.
 
 ## Graceful shutdown
 
@@ -471,7 +471,7 @@ process.exit(0);
 
 To flush without shutting anything down or exiting — at a checkpoint in a short-lived job or a serverless handler — call `forceFlush()` on the tracer, logger or meter.
 
-Each `shutdown()` flushes pending telemetry to the collector before resolving; the methods are idempotent and can be called even when no collector was configured (they resolve immediately).
+Each `shutdown()` flushes pending telemetry to the collector before resolving; the methods are idempotent and can be called even when no collector was configured (they resolve immediately). After `shutdown()`, `forceFlush()` on all three classes resolves as a no-op and never touches the shut-down provider.
 
 ## Internal Utilities
 
@@ -509,7 +509,7 @@ All three signals share the same service identity (name + version), the optional
 - `@opentelemetry/core` — W3C trace context propagation
 - `@opentelemetry/resources` / `@opentelemetry/semantic-conventions` — Resource attributes
 
-Runtime dependencies are clean: `npm audit --omit=dev` reports no vulnerabilities. The full `npm audit` still reports 19 dev-only advisories in the Jest toolchain (`deepmerge`, `glob`, `minimatch`, `test-exclude` and Jest packages); they are tracked by the regular dependency-update task, not addressed here.
+Runtime dependencies are clean: `npm audit --omit=dev` reports no vulnerabilities. The full `npm audit` still reports moderate, dev-only advisories in the Jest/Babel toolchain (`glob`, `minimatch`, `test-exclude`, `babel-jest`/`babel-plugin-istanbul` and Jest packages); they are tracked by the regular dependency-update task, not addressed here.
 
 ## Build
 

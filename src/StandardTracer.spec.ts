@@ -480,6 +480,22 @@ describe("StandardTracer", () => {
 
       await expect(tracer.forceFlush()).resolves.toBeUndefined();
     });
+
+    it("resolves as a no-op after shutdown", async () => {
+      const tracer = makeTracer(
+        tracerConfig("flush-service", "http://collector/v1/traces"),
+      );
+      const providerFlush = jest
+        .spyOn(TracerProvider.prototype, "forceFlush")
+        .mockRejectedValue(new Error("provider is shut down"));
+      try {
+        await tracer.shutdown();
+        await expect(tracer.forceFlush()).resolves.toBeUndefined();
+        expect(providerFlush).not.toHaveBeenCalled();
+      } finally {
+        providerFlush.mockRestore();
+      }
+    });
   });
 
   describe("service identity validation", () => {

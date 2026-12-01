@@ -136,6 +136,9 @@ export class StandardMeter {
   }
 
   public forceFlush(): Promise<void> {
+    if (this.shutdownPromise) {
+      return Promise.resolve();
+    }
     return this.meterProvider.forceFlush();
   }
 

@@ -788,6 +788,19 @@ describe("StandardLogger", () => {
       await expect(logger.forceFlush()).resolves.toBeUndefined();
       expect(mockExporterConstructor).not.toHaveBeenCalled();
     });
+
+    it("resolves as a no-op after shutdown without touching the exporter", async () => {
+      const logger = makeLogger();
+      await logger.initOTel(collectorConfig("http://collector/v1/logs"));
+      const exporter = exporterAt(0);
+
+      await logger.shutdown();
+      // shutdown() itself flushes; only new calls must be observed.
+      const callsAfterShutdown = exporter.forceFlush.mock.calls.length;
+
+      await expect(logger.forceFlush()).resolves.toBeUndefined();
+      expect(exporter.forceFlush.mock.calls.length).toBe(callsAfterShutdown);
+    });
   });
 
   describe("console log modes", () => {

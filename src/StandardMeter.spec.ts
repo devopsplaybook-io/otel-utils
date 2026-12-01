@@ -623,6 +623,22 @@ describe("StandardMeter", () => {
 
       await expect(meter.forceFlush()).resolves.toBeUndefined();
     });
+
+    it("resolves as a no-op after shutdown", async () => {
+      const meter = makeMeter(
+        meterConfig("metric-service", "http://collector/v1/metrics"),
+      );
+      const providerFlush = jest
+        .spyOn(MeterProvider.prototype, "forceFlush")
+        .mockRejectedValue(new Error("provider is shut down"));
+      try {
+        await meter.shutdown();
+        await expect(meter.forceFlush()).resolves.toBeUndefined();
+        expect(providerFlush).not.toHaveBeenCalled();
+      } finally {
+        providerFlush.mockRestore();
+      }
+    });
   });
 
   describe("observable instruments", () => {
