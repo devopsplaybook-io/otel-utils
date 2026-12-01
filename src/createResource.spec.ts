@@ -2,12 +2,16 @@ import {
   createOTelResource,
   resolveResourceOptions,
 } from "./utils/createResource";
+import { SDK_INFO } from "@opentelemetry/core";
 import {
   ATTR_DEPLOYMENT_ENVIRONMENT_NAME,
   ATTR_NETWORK_LOCAL_ADDRESS,
   ATTR_SERVICE_INSTANCE_ID,
   ATTR_SERVICE_NAME,
   ATTR_SERVICE_VERSION,
+  ATTR_TELEMETRY_SDK_LANGUAGE,
+  ATTR_TELEMETRY_SDK_NAME,
+  ATTR_TELEMETRY_SDK_VERSION,
 } from "@opentelemetry/semantic-conventions";
 
 describe("createOTelResource", () => {
@@ -32,6 +36,21 @@ describe("createOTelResource", () => {
 
     expect(attrs[ATTR_SERVICE_INSTANCE_ID]).toBeUndefined();
     expect(attrs[ATTR_DEPLOYMENT_ENVIRONMENT_NAME]).toBeUndefined();
+  });
+
+  it("includes the telemetry.sdk semantic attributes exactly once", () => {
+    const attrs = createOTelResource("test-service", "1.0.0").attributes;
+
+    expect(attrs[ATTR_TELEMETRY_SDK_LANGUAGE]).toBe("nodejs");
+    expect(attrs[ATTR_TELEMETRY_SDK_NAME]).toBe("opentelemetry");
+    expect(attrs[ATTR_TELEMETRY_SDK_VERSION]).toBe(
+      SDK_INFO[ATTR_TELEMETRY_SDK_VERSION],
+    );
+
+    const sdkKeys = Object.keys(attrs).filter((key) =>
+      key.startsWith("telemetry.sdk."),
+    );
+    expect(sdkKeys).toHaveLength(3);
   });
 
   it("adds the opt-in instance id and deployment environment", () => {

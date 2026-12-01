@@ -2,6 +2,7 @@ import type {
   Compression,
   ConfigOTelInterface,
   ConsoleLogMode,
+  DiagLogLevelName,
   LogLevel,
   ResourceAttributeValue,
   TraceSampler,
@@ -21,6 +22,15 @@ const TRACE_SAMPLERS: readonly TraceSampler[] = [
 const RATIO_TRACE_SAMPLERS: readonly TraceSampler[] = [
   "traceidratio",
   "parentbased_traceidratio",
+];
+
+const DIAG_LOG_LEVELS: readonly DiagLogLevelName[] = [
+  "none",
+  "error",
+  "warn",
+  "info",
+  "debug",
+  "verbose",
 ];
 
 function coerceFiniteNumber(value: unknown): number | undefined {
@@ -277,4 +287,20 @@ export function normalizeLogLevel(value: unknown): LogLevel {
     );
   }
   return "info";
+}
+
+export function normalizeDiagLogLevel(value: unknown): DiagLogLevelName {
+  if (
+    value === undefined ||
+    (typeof value === "string" && value.trim() === "")
+  ) {
+    return "none";
+  }
+  if (DIAG_LOG_LEVELS.includes(value as DiagLogLevelName)) {
+    return value as DiagLogLevelName;
+  }
+  console.warn(
+    `[otel-utils] Invalid OPENTELEMETRY_DIAG_LOG_LEVEL value "${String(value)}"; expected "none", "error", "warn", "info", "debug" or "verbose". Defaulting to "none".`,
+  );
+  return "none";
 }

@@ -14,40 +14,42 @@ Requires Node.js 22 or newer (`engines` in `package.json`).
 
 All classes accept a `ConfigOTelInterface` object. The fields mirror environment variables in the consuming application (for example `common-utils`' `ConfigBase`); the library itself does not read `process.env`.
 
-| Field                                                     | Type                                                | Default                 | Description                                               |
-| --------------------------------------------------------- | --------------------------------------------------- | ----------------------- | --------------------------------------------------------- |
-| `SERVICE_ID`                                              | `string`                                            | —                       | Service identifier (required, non-empty)                  |
-| `VERSION`                                                 | `string`                                            | —                       | Service version (required, non-empty)                     |
-| `SERVICE_INSTANCE_ID`                                     | `string?`                                           | —                       | Opt-in `service.instance.id` resource attribute           |
-| `DEPLOYMENT_ENVIRONMENT_NAME`                             | `string?`                                           | —                       | Opt-in `deployment.environment.name` resource attribute   |
-| `OPENTELEMETRY_RESOURCE_ATTRIBUTES`                       | `Record<string, string \| number \| boolean>?`      | `{}`                    | Extra resource attributes shared by all three signals     |
-| `OPENTELEMETRY_TRACES_SAMPLER`                            | `TraceSampler?`                                     | `parentbased_always_on` | Trace sampler — see [Trace sampling](#trace-sampling)     |
-| `OPENTELEMETRY_TRACES_SAMPLER_ARG`                        | `number?`                                           | `1`                     | Sample ratio for the `*traceidratio` samplers, in `[0,1]` |
-| `OPENTELEMETRY_COLLECTOR_HTTP_TRACES`                     | `string?`                                           | —                       | OTLP HTTP endpoint for traces                             |
-| `OPENTELEMETRY_COLLECTOR_HTTP_METRICS`                    | `string?`                                           | —                       | OTLP HTTP endpoint for metrics                            |
-| `OPENTELEMETRY_COLLECTOR_HTTP_LOGS`                       | `string?`                                           | —                       | OTLP HTTP endpoint for logs                               |
-| `OPENTELEMETRY_COLLECTOR_EXPORT_LOGS_INTERVAL_SECONDS`    | `number?`                                           | `60`                    | Log export interval in seconds (clamped to ≥ 1)           |
-| `OPENTELEMETRY_COLLECTOR_EXPORT_METRICS_INTERVAL_SECONDS` | `number?`                                           | `60`                    | Metrics export interval in seconds (clamped to ≥ 1)       |
-| `OPENTELEMETRY_COLLECTOR_EXPORT_TRACES_INTERVAL_SECONDS`  | `number?`                                           | `5`                     | Trace export interval in seconds (clamped to ≥ 1)         |
-| `OPENTELEMETRY_COLLECTOR_EXPORT_LOGS_MAX_QUEUE_SIZE`      | `number?`                                           | `2048`                  | Max log records buffered before export                    |
-| `OPENTELEMETRY_COLLECTOR_EXPORT_LOGS_MAX_BATCH_SIZE`      | `number?`                                           | `512`                   | Max log records per export batch                          |
-| `OPENTELEMETRY_COLLECTOR_EXPORT_LOGS_TIMEOUT_MILLIS`      | `number?`                                           | `30000`                 | Log export timeout in milliseconds                        |
-| `OPENTELEMETRY_COLLECTOR_EXPORT_TRACES_MAX_QUEUE_SIZE`    | `number?`                                           | `2048`                  | Max spans buffered before export                          |
-| `OPENTELEMETRY_COLLECTOR_EXPORT_TRACES_MAX_BATCH_SIZE`    | `number?`                                           | `512`                   | Max spans per export batch                                |
-| `OPENTELEMETRY_COLLECTOR_EXPORT_TRACES_TIMEOUT_MILLIS`    | `number?`                                           | `30000`                 | Trace export timeout in milliseconds                      |
-| `OPENTELEMETRY_COLLECTOR_EXPORT_METRICS_TIMEOUT_MILLIS`   | `number?`                                           | `30000`                 | Metrics reader export timeout (clamped to the interval)   |
-| `OPENTELEMETRY_COLLECTOR_HTTP_HEADERS`                    | `Record<string, string>?`                           | `{}`                    | Extra OTLP HTTP headers for all signals                   |
-| `OPENTELEMETRY_COLLECTOR_HTTP_TIMEOUT_MILLIS`             | `number?`                                           | `10000`                 | Per-request OTLP HTTP exporter timeout                    |
-| `OPENTELEMETRY_COLLECTOR_HTTP_COMPRESSION`                | `"gzip" \| "none"`                                  | `"none"`                | OTLP HTTP request compression                             |
-| `OPENTELEMETRY_CONSOLE_LOG_MODE`                          | `"always" \| "fallback" \| "never"`                 | `"always"`              | Console mirroring mode for `ModuleLogger`                 |
-| `OPENTELEMETRY_LOG_LEVEL`                                 | `"trace" \| "debug" \| "info" \| "warn" \| "error"` | `"info"`                | Minimum level emitted to OTel and mirrored to the console |
-| `OPENTELEMETRY_COLLECT_AUTHORIZATION_HEADER`              | `string?`                                           | —                       | Bearer token for collector auth                           |
+| Field                                                      | Type                                                            | Default                 | Description                                               |
+| ---------------------------------------------------------- | --------------------------------------------------------------- | ----------------------- | --------------------------------------------------------- |
+| `SERVICE_ID`                                               | `string`                                                        | —                       | Service identifier (required, non-empty)                  |
+| `VERSION`                                                  | `string`                                                        | —                       | Service version (required, non-empty)                     |
+| `SERVICE_INSTANCE_ID`                                      | `string?`                                                       | —                       | Opt-in `service.instance.id` resource attribute           |
+| `DEPLOYMENT_ENVIRONMENT_NAME`                              | `string?`                                                       | —                       | Opt-in `deployment.environment.name` resource attribute   |
+| `OPENTELEMETRY_RESOURCE_ATTRIBUTES`                        | `Record<string, string \| number \| boolean>?`                  | `{}`                    | Extra resource attributes shared by all three signals     |
+| `OPENTELEMETRY_TRACES_SAMPLER`                             | `TraceSampler?`                                                 | `parentbased_always_on` | Trace sampler — see [Trace sampling](#trace-sampling)     |
+| `OPENTELEMETRY_TRACES_SAMPLER_ARG`                         | `number?`                                                       | `1`                     | Sample ratio for the `*traceidratio` samplers, in `[0,1]` |
+| `OPENTELEMETRY_COLLECTOR_HTTP_TRACES`                      | `string?`                                                       | —                       | OTLP HTTP endpoint for traces                             |
+| `OPENTELEMETRY_COLLECTOR_HTTP_METRICS`                     | `string?`                                                       | —                       | OTLP HTTP endpoint for metrics                            |
+| `OPENTELEMETRY_COLLECTOR_HTTP_LOGS`                        | `string?`                                                       | —                       | OTLP HTTP endpoint for logs                               |
+| `OPENTELEMETRY_COLLECTOR_EXPORT_LOGS_INTERVAL_SECONDS`     | `number?`                                                       | `60`                    | Log export interval in seconds (clamped to ≥ 1)           |
+| `OPENTELEMETRY_COLLECTOR_EXPORT_METRICS_INTERVAL_SECONDS`  | `number?`                                                       | `60`                    | Metrics export interval in seconds (clamped to ≥ 1)       |
+| `OPENTELEMETRY_COLLECTOR_EXPORT_TRACES_INTERVAL_SECONDS`   | `number?`                                                       | `5`                     | Trace export interval in seconds (clamped to ≥ 1)         |
+| `OPENTELEMETRY_COLLECTOR_EXPORT_LOGS_MAX_QUEUE_SIZE`       | `number?`                                                       | `2048`                  | Max log records buffered before export                    |
+| `OPENTELEMETRY_COLLECTOR_EXPORT_LOGS_MAX_BATCH_SIZE`       | `number?`                                                       | `512`                   | Max log records per export batch                          |
+| `OPENTELEMETRY_COLLECTOR_EXPORT_LOGS_TIMEOUT_MILLIS`       | `number?`                                                       | `30000`                 | Log export timeout in milliseconds                        |
+| `OPENTELEMETRY_COLLECTOR_EXPORT_TRACES_MAX_QUEUE_SIZE`     | `number?`                                                       | `2048`                  | Max spans buffered before export                          |
+| `OPENTELEMETRY_COLLECTOR_EXPORT_TRACES_MAX_BATCH_SIZE`     | `number?`                                                       | `512`                   | Max spans per export batch                                |
+| `OPENTELEMETRY_COLLECTOR_EXPORT_TRACES_TIMEOUT_MILLIS`     | `number?`                                                       | `30000`                 | Trace export timeout in milliseconds                      |
+| `OPENTELEMETRY_COLLECTOR_EXPORT_METRICS_TIMEOUT_MILLIS`    | `number?`                                                       | `30000`                 | Metrics reader export timeout (clamped to the interval)   |
+| `OPENTELEMETRY_COLLECTOR_EXPORT_METRICS_CONCURRENCY_LIMIT` | `number?`                                                       | `5`                     | Max concurrent OTLP metrics export requests               |
+| `OPENTELEMETRY_COLLECTOR_HTTP_HEADERS`                     | `Record<string, string>?`                                       | `{}`                    | Extra OTLP HTTP headers for all signals                   |
+| `OPENTELEMETRY_COLLECTOR_HTTP_TIMEOUT_MILLIS`              | `number?`                                                       | `10000`                 | Per-request OTLP HTTP exporter timeout                    |
+| `OPENTELEMETRY_COLLECTOR_HTTP_COMPRESSION`                 | `"gzip" \| "none"`                                              | `"none"`                | OTLP HTTP request compression                             |
+| `OPENTELEMETRY_CONSOLE_LOG_MODE`                           | `"always" \| "fallback" \| "never"`                             | `"always"`              | Console mirroring mode for `ModuleLogger`                 |
+| `OPENTELEMETRY_LOG_LEVEL`                                  | `"trace" \| "debug" \| "info" \| "warn" \| "error"`             | `"info"`                | Minimum level emitted to OTel and mirrored to the console |
+| `OPENTELEMETRY_DIAG_LOG_LEVEL`                             | `"none" \| "error" \| "warn" \| "info" \| "debug" \| "verbose"` | `"none"`                | Opt-in OTel `diag` bridge for dropped/export diagnostics  |
+| `OPENTELEMETRY_COLLECT_AUTHORIZATION_HEADER`               | `string?`                                                       | —                       | Bearer token for collector auth                           |
 
 `SERVICE_ID` and `VERSION` must be non-empty strings. `StandardTracer`/`StandardMeter` constructors and `StandardLogger.initOTel` fail fast with `[otel-utils] SERVICE_ID must be a non-empty string` / `[otel-utils] VERSION must be a non-empty string` otherwise. A failed re-initialisation of `StandardLogger` keeps the previous provider, console mode and log level in place.
 
 `SERVICE_INSTANCE_ID` and `DEPLOYMENT_ENVIRONMENT_NAME` are optional: `undefined` or a blank/whitespace-only string means "unset", any other non-string value throws `[otel-utils] <VARIABLE> must be a string when set`. Non-blank values are trimmed, so `" prod "` is recorded as `"prod"`. `OPENTELEMETRY_RESOURCE_ATTRIBUTES` must be an object whose values are strings, finite numbers or booleans; anything else throws an `Error` naming `OPENTELEMETRY_RESOURCE_ATTRIBUTES` and the offending key. An invalid `OPENTELEMETRY_TRACES_SAMPLER` logs one `console.warn` and falls back to `parentbased_always_on`; a missing or invalid `OPENTELEMETRY_TRACES_SAMPLER_ARG` for the ratio samplers logs one `console.warn` and falls back to `1` (see [Trace sampling](#trace-sampling)).
 
-Numeric options also accept numeric strings (`"30"`, `"0.5"`); they are parsed with `Number()`. Blank strings are treated as unset, and strings that do not parse to a finite number are handled like other invalid values. Numeric export intervals below 1 s (including `0` and negative values from an empty environment variable) are clamped to 1 s; `NaN`/`Infinity` fall back to the signal's default (60 s for logs and metrics, 5 s for traces). Non-positive or non-integer batch values fall back to their defaults. The metrics export timeout is clamped to the export interval when it is larger, with one `console.warn` — see [StandardMeter](#standardmeter). An invalid `OPENTELEMETRY_LOG_LEVEL` logs one `console.warn` and falls back to `"info"`; an invalid `OPENTELEMETRY_CONSOLE_LOG_MODE` logs one `console.warn` and falls back to `"always"`; an invalid `OPENTELEMETRY_COLLECTOR_HTTP_COMPRESSION` logs one `console.warn` and falls back to `"none"`. Invalid collector URLs and header maps throw an `Error` naming the offending field (see [Exporter HTTP options](#exporter-http-options-all-signals)).
+Numeric options also accept numeric strings (`"30"`, `"0.5"`); they are parsed with `Number()`. Blank strings are treated as unset, and strings that do not parse to a finite number are handled like other invalid values. Numeric export intervals below 1 s (including `0` and negative values from an empty environment variable) are clamped to 1 s; `NaN`/`Infinity` fall back to the signal's default (60 s for logs and metrics, 5 s for traces). Non-positive or non-integer batch values fall back to their defaults. The metrics export timeout is clamped to the export interval when it is larger, with one `console.warn` — see [StandardMeter](#standardmeter). Non-positive or non-integer values for `OPENTELEMETRY_COLLECTOR_EXPORT_METRICS_CONCURRENCY_LIMIT` fall back to `5`. An invalid `OPENTELEMETRY_LOG_LEVEL` logs one `console.warn` and falls back to `"info"`; an invalid `OPENTELEMETRY_DIAG_LOG_LEVEL` logs one `console.warn` and falls back to `"none"`; an invalid `OPENTELEMETRY_CONSOLE_LOG_MODE` logs one `console.warn` and falls back to `"always"`; an invalid `OPENTELEMETRY_COLLECTOR_HTTP_COMPRESSION` logs one `console.warn` and falls back to `"none"`. Invalid collector URLs and header maps throw an `Error` naming the offending field (see [Exporter HTTP options](#exporter-http-options-all-signals)).
 
 When a collector endpoint is not provided, the corresponding signal (traces, logs, or metrics) is initialized with no export: traces and metrics still have a local provider but no data is sent, and `StandardLogger` creates no provider (its `getLogger()` returns `undefined`).
 
@@ -62,11 +64,14 @@ When a collector endpoint is not provided, the corresponding signal (traces, log
 | `network.local.address`       | hostname (`os.hostname()`, cached at module load) | the current hostname |
 | `service.instance.id`         | `SERVICE_INSTANCE_ID`                             | unset (opt-in)       |
 | `deployment.environment.name` | `DEPLOYMENT_ENVIRONMENT_NAME`                     | unset (opt-in)       |
+| `telemetry.sdk.language`      | `defaultResource()` (SDK)                         | `nodejs`             |
+| `telemetry.sdk.name`          | `defaultResource()` (SDK)                         | `opentelemetry`      |
+| `telemetry.sdk.version`       | `defaultResource()` (SDK)                         | the SDK version      |
 | any other attribute           | `OPENTELEMETRY_RESOURCE_ATTRIBUTES`               | `{}`                 |
 
-`service.instance.id` and `deployment.environment.name` are stable OpenTelemetry semantic conventions; setting them (for example to the pod name and `production`) materially improves filtering in a shared collector such as otel-light. Both are opt-in: `undefined` or a blank string means the attribute is not set, so the default resource is exactly `service.name` + `service.version` + `network.local.address`.
+`service.instance.id` and `deployment.environment.name` are stable OpenTelemetry semantic conventions; setting them (for example to the pod name and `production`) materially improves filtering in a shared collector such as otel-light. Both are opt-in: `undefined` or a blank string means the attribute is not set, so the default resource is `service.name` + `service.version` + `network.local.address` plus the three `telemetry.sdk.*` attributes described below.
 
-`OPENTELEMETRY_RESOURCE_ATTRIBUTES` adds any `string | number | boolean` attribute (for example `{ "deployment.tier": "web" }`). **Precedence:** the custom map is applied first; the dedicated identity fields above are applied last and win when set, so a custom map cannot override `service.name`, `service.version`, `network.local.address`, or a configured `service.instance.id`/`deployment.environment.name`. Malformed maps throw an `Error` naming the field and key (see [Configuration](#configuration)).
+`OPENTELEMETRY_RESOURCE_ATTRIBUTES` adds any `string | number | boolean` attribute (for example `{ "deployment.tier": "web" }`). **Precedence:** the resource starts from the SDK `defaultResource()` (which supplies `telemetry.sdk.*`), the custom map is applied on top, and the dedicated identity fields above are applied last and win when set, so a custom map cannot override `service.name`, `service.version`, `network.local.address`, or a configured `service.instance.id`/`deployment.environment.name`. The three `telemetry.sdk.language`/`telemetry.sdk.name`/`telemetry.sdk.version` attributes are present exactly once. Malformed maps throw an `Error` naming the field and key (see [Configuration](#configuration)).
 
 ```typescript
 const config = {
@@ -106,6 +111,22 @@ const tracer = new StandardTracer({
 });
 ```
 
+## Diagnostic logging
+
+`OPENTELEMETRY_DIAG_LOG_LEVEL` is an **opt-in** bridge to the OpenTelemetry `diag` logger, off by default. Accepts `"none"`, `"error"`, `"warn"`, `"info"`, `"debug"` or `"verbose"`; anything else logs one `console.warn` and falls back to `"none"`.
+
+- `"none"` (default) does not call `diag.setLogger`, so dropped spans/records and export failures stay silent, exactly as without the library.
+- Any other level installs a small console logger at that level through the process-global `diag.setLogger(...)`. The "existing logger will be overwritten" warning is suppressed. Setting the option on any of `StandardTracer`, `StandardMeter` or `StandardLogger` (on initialisation or re-initialisation) enables it.
+- Every line is prefixed with `[otel-utils][otel-diag]`, and the configured `OPENTELEMETRY_COLLECT_AUTHORIZATION_HEADER` bearer token is replaced with `[REDACTED]` in every argument, so **the token is never logged**.
+- Switching an existing process back to `"none"` does not remove an already-installed logger (removing it would `disable()` a logger that other code may own). Setting a different level re-registers it.
+
+```typescript
+const tracer = new StandardTracer({
+  ...config,
+  OPENTELEMETRY_DIAG_LOG_LEVEL: "warn", // surface dropped spans and export failures
+});
+```
+
 ## Exported Classes
 
 ### StandardTracer
@@ -116,7 +137,8 @@ Creates a `TracerProvider` with:
 - OTLP HTTP trace exporter (optional, when `OPENTELEMETRY_COLLECTOR_HTTP_TRACES` is set)
 - one process-wide `AsyncLocalStorageContextManager`, installed on first construction when no other context manager is registered (kept for the process lifetime)
 - the configured trace sampler (default `parentbased_always_on`, the SDK default)
-- Service resource attributes (name, version, hostname, plus the opt-in instance id, deployment environment and custom attributes)
+- Service resource attributes (name, version, hostname, plus the opt-in instance id, deployment environment and custom attributes, on top of the SDK default `telemetry.sdk.*` attributes)
+- the opt-in OpenTelemetry `diag` bridge when `OPENTELEMETRY_DIAG_LOG_LEVEL` is set (see [Diagnostic logging](#diagnostic-logging))
 
 The instance exports its spans through its own provider (`tracer.startSpan(...)` is always routed to this instance). The first `StandardTracer` constructed in a process also registers its provider as the global one, so `trace.getTracer(...)` from `@opentelemetry/api` resolves to it. Later instances do not replace the global provider: they log a warning and keep exporting through their own provider — see [Provider lifecycle](#provider-lifecycle).
 
@@ -183,7 +205,7 @@ When a traces endpoint is configured, spans flow through a `BatchSpanProcessor`.
 | `maxExportBatchSize`   | `OPENTELEMETRY_COLLECTOR_EXPORT_TRACES_MAX_BATCH_SIZE`   | 512      |
 | `exportTimeoutMillis`  | `OPENTELEMETRY_COLLECTOR_EXPORT_TRACES_TIMEOUT_MILLIS`   | 30000 ms |
 
-A span waits up to `scheduledDelayMillis` (5 s by default) before it is exported; each export sends at most `maxExportBatchSize` (512) spans with a 30 s timeout, and at most `maxQueueSize` (2048) spans are buffered. Spans that arrive while the queue is full are **dropped silently** — `BatchSpanProcessor` reports drops only through the OpenTelemetry `diag` logger, which is disabled by default. A crash or restart loses every span buffered since the last export; call `shutdown()` or use `registerShutdownHooks` (see [Graceful shutdown](#graceful-shutdown)) to flush them. Keep `maxExportBatchSize` ≤ `maxQueueSize` (the SDK clamps it otherwise).
+A span waits up to `scheduledDelayMillis` (5 s by default) before it is exported; each export sends at most `maxExportBatchSize` (512) spans with a 30 s timeout, and at most `maxQueueSize` (2048) spans are buffered. Spans that arrive while the queue is full are **dropped silently** — `BatchSpanProcessor` reports drops only through the OpenTelemetry `diag` logger, which is disabled by default. Set `OPENTELEMETRY_DIAG_LOG_LEVEL` (for example `"warn"`) to surface those drops and export failures on the console (see [Diagnostic logging](#diagnostic-logging)). A crash or restart loses every span buffered since the last export; call `shutdown()` or use `registerShutdownHooks` (see [Graceful shutdown](#graceful-shutdown)) to flush them. Keep `maxExportBatchSize` ≤ `maxQueueSize` (the SDK clamps it otherwise).
 
 ```typescript
 const tracer = new StandardTracer({
@@ -230,7 +252,7 @@ moduleLog.info("Hello world");
 | `maxExportBatchSize`   | `OPENTELEMETRY_COLLECTOR_EXPORT_LOGS_MAX_BATCH_SIZE`   | 512      |
 | `exportTimeoutMillis`  | `OPENTELEMETRY_COLLECTOR_EXPORT_LOGS_TIMEOUT_MILLIS`   | 30000 ms |
 
-A record waits up to `scheduledDelayMillis` (60 s by default) before it is exported; each export sends at most `maxExportBatchSize` (512) records with a 30 s timeout, and at most `maxQueueSize` (2048) records are buffered. Records that arrive while the queue is full are **dropped silently** — no warning or fallback is emitted. A crash or restart loses every record buffered since the last export; call `shutdown()` or use `registerShutdownHooks` (see [Graceful shutdown](#graceful-shutdown)) to flush them. Keep `maxExportBatchSize` ≤ `maxQueueSize` (the SDK clamps it otherwise).
+A record waits up to `scheduledDelayMillis` (60 s by default) before it is exported; each export sends at most `maxExportBatchSize` (512) records with a 30 s timeout, and at most `maxQueueSize` (2048) records are buffered. Records that arrive while the queue is full are **dropped silently** — no warning or fallback is emitted; set `OPENTELEMETRY_DIAG_LOG_LEVEL` to surface the `BatchLogRecordProcessor` drops on the console (see [Diagnostic logging](#diagnostic-logging)). A crash or restart loses every record buffered since the last export; call `shutdown()` or use `registerShutdownHooks` (see [Graceful shutdown](#graceful-shutdown)) to flush them. Keep `maxExportBatchSize` ≤ `maxQueueSize` (the SDK clamps it otherwise).
 
 ```typescript
 await logger.initOTel({
@@ -285,7 +307,7 @@ When a `Span` is passed as `context`, the log record includes `span.id` and `tra
 
 ### StandardMeter
 
-Creates a `MeterProvider` with an optional `PeriodicExportingMetricReader` (`concurrencyLimit: 5`). Provides convenience factories for common metric types. When `OPENTELEMETRY_COLLECTOR_HTTP_METRICS` is set, the provider is registered as the global meter provider (first instance only), so metrics emitted through `metrics.getMeter(...)` reach the configured exporter. Unconfigured meters leave the global API untouched (Noop).
+Creates a `MeterProvider` with an optional `PeriodicExportingMetricReader`. It provides convenience factories for common metric types. The exporter `concurrencyLimit` defaults to `5` and is configurable via `OPENTELEMETRY_COLLECTOR_EXPORT_METRICS_CONCURRENCY_LIMIT`. When `OPENTELEMETRY_COLLECTOR_HTTP_METRICS` is set, the provider is registered as the global meter provider (first instance only), so metrics emitted through `metrics.getMeter(...)` reach the configured exporter. Unconfigured meters leave the global API untouched (Noop).
 
 **Metric reader tunables**
 
@@ -455,7 +477,7 @@ Each `shutdown()` flushes pending telemetry to the collector before resolving; t
 
 ### createOTelResource
 
-Shared internal utility that creates an `OTelResource` with `service.name`, `service.version` and `network.local.address` (hostname), plus the optional `service.instance.id`, `deployment.environment.name` and custom resource attributes. The hostname is cached at module load time to minimize system calls. The same resource is used by `StandardTracer`, `StandardLogger` and `StandardMeter`.
+Shared internal utility that creates an `OTelResource` starting from the SDK `defaultResource()` (so `telemetry.sdk.language`/`telemetry.sdk.name`/`telemetry.sdk.version` are always present, each exactly once) and merging `service.name`, `service.version` and `network.local.address` (hostname) on top, plus the optional `service.instance.id`, `deployment.environment.name` and custom resource attributes. Because the merge gives the merged attributes precedence, the dedicated identity fields win over both the SDK defaults and the custom map. The hostname is cached at module load time to minimize system calls. The same resource is used by `StandardTracer`, `StandardLogger` and `StandardMeter`.
 
 ```typescript
 // Used internally by StandardTracer, StandardLogger, and StandardMeter

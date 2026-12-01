@@ -166,7 +166,23 @@ describe("StandardTracer", () => {
       await tracer.shutdown();
     }
     trace.disable();
+    diag.disable();
     warnSpy.mockRestore();
+  });
+
+  it("installs the diagnostic bridge when OPENTELEMETRY_DIAG_LOG_LEVEL is set", () => {
+    const setLoggerSpy = jest.spyOn(diag, "setLogger");
+
+    makeTracer({
+      SERVICE_ID: "test-service",
+      VERSION: "1.0.0",
+      OPENTELEMETRY_DIAG_LOG_LEVEL: "error",
+    });
+
+    expect(setLoggerSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ error: expect.any(Function) }),
+      expect.objectContaining({ logLevel: DiagLogLevel.ERROR }),
+    );
   });
 
   describe("startSpan", () => {

@@ -22,6 +22,7 @@ import {
 } from "./utils/configValidation";
 import { ModuleLogger } from "./ModuleLogger";
 import { buildCollectorExporterOptions } from "./utils/exporterConfig";
+import { configureDiagnostics } from "./utils/diagnostics";
 
 import type { StandardLoggerInterface } from "./models/StandardLoggerInterface";
 
@@ -135,6 +136,7 @@ export class StandardLogger implements StandardLoggerInterface {
     if (this.loggerProvider) {
       await this.releaseProvider();
     }
+    configureDiagnostics(config);
     this.consoleMode = consoleMode;
     this.logLevel = logLevel;
     this.serviceName = serviceName;
