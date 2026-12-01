@@ -1,6 +1,7 @@
 import { CompressionAlgorithm } from "@opentelemetry/otlp-exporter-base";
 import type { ConfigOTelInterface } from "../models/ConfigOTelInterface";
 import {
+  containsControlCharacters,
   normalizeCompression,
   normalizeHeaders,
   normalizePositiveInteger,
@@ -22,6 +23,11 @@ export function buildCollectorExporterOptions(
   validateCollectorUrl(url, variableName);
 
   const authorization = config.OPENTELEMETRY_COLLECT_AUTHORIZATION_HEADER;
+  if (authorization && containsControlCharacters(authorization)) {
+    throw new Error(
+      "[otel-utils] OPENTELEMETRY_COLLECT_AUTHORIZATION_HEADER must not contain CR/LF or other control characters",
+    );
+  }
   if (authorization && new URL(url).protocol === "http:") {
     console.warn(
       `[otel-utils] ${variableName} uses plain HTTP; the bearer token from OPENTELEMETRY_COLLECT_AUTHORIZATION_HEADER is sent unencrypted. Prefer an https:// endpoint.`,

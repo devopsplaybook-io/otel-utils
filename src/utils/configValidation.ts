@@ -23,6 +23,30 @@ const RATIO_TRACE_SAMPLERS: readonly TraceSampler[] = [
   "parentbased_traceidratio",
 ];
 
+function coerceFiniteNumber(value: unknown): number | undefined {
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? value : undefined;
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed === "") {
+      return undefined;
+    }
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
+  return undefined;
+}
+
+export function containsControlCharacters(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    if (value.charCodeAt(index) <= 0x1f || value.charCodeAt(index) === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function validateServiceIdentity(
   config: Pick<ConfigOTelInterface, "SERVICE_ID" | "VERSION">,
 ): void {
@@ -67,13 +91,9 @@ function normalizeTraceSampler(value: unknown): TraceSampler {
 }
 
 function normalizeTraceSamplerRatio(value: unknown): number {
-  if (
-    typeof value === "number" &&
-    Number.isFinite(value) &&
-    value >= 0 &&
-    value <= 1
-  ) {
-    return value;
+  const ratio = coerceFiniteNumber(value);
+  if (ratio !== undefined && ratio >= 0 && ratio <= 1) {
+    return ratio;
   }
   console.warn(
     `[otel-utils] Invalid OPENTELEMETRY_TRACES_SAMPLER_ARG value "${String(value)}"; expected a number between 0 and 1. Defaulting to 1.`,
@@ -121,27 +141,29 @@ export function normalizeOptionalIdentityValue(
   if (value.trim() === "") {
     return undefined;
   }
-  return value;
+  return value.trim();
 }
 
 export function normalizeExportIntervalSeconds(
-  value: number | undefined,
+  value: unknown,
   defaultSeconds: number,
 ): number {
-  if (value === undefined || !Number.isFinite(value)) {
+  const seconds = coerceFiniteNumber(value);
+  if (seconds === undefined) {
     return defaultSeconds;
   }
-  return Math.max(1, value);
+  return Math.max(1, seconds);
 }
 
 export function normalizePositiveInteger(
-  value: number | undefined,
+  value: unknown,
   defaultValue: number,
 ): number {
-  if (value === undefined || !Number.isInteger(value) || value <= 0) {
+  const integer = coerceFiniteNumber(value);
+  if (integer === undefined || !Number.isInteger(integer) || integer <= 0) {
     return defaultValue;
   }
-  return value;
+  return integer;
 }
 
 export function normalizeConsoleLogMode(value: unknown): ConsoleLogMode {
@@ -194,9 +216,19 @@ export function normalizeHeaders(value: unknown): Record<string, string> {
   }
   const headers: Record<string, string> = {};
   for (const [name, headerValue] of Object.entries(value)) {
+    if (containsControlCharacters(name)) {
+      throw new Error(
+        `[otel-utils] OPENTELEMETRY_COLLECTOR_HTTP_HEADERS header name ${JSON.stringify(name)} must not contain CR/LF or other control characters`,
+      );
+    }
     if (typeof headerValue !== "string") {
       throw new Error(
         `[otel-utils] OPENTELEMETRY_COLLECTOR_HTTP_HEADERS["${name}"] must be a string`,
+      );
+    }
+    if (containsControlCharacters(headerValue)) {
+      throw new Error(
+        `[otel-utils] OPENTELEMETRY_COLLECTOR_HTTP_HEADERS["${name}"] must not contain CR/LF or other control characters`,
       );
     }
     headers[name] = headerValue;

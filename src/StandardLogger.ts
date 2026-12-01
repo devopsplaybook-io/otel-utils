@@ -78,8 +78,9 @@ export class StandardLogger implements StandardLoggerInterface {
   }
 
   private async doInitOTel(config: ConfigOTelInterface): Promise<void> {
-    // Validate before releasing the previous provider: a bad re-init must keep
-    // the working provider in place.
+    // Prepare then commit: normalise and validate everything, and build the
+    // new provider, before touching instance state. A throw anywhere above or
+    // below the commit point leaves the previous configuration untouched.
     validateServiceIdentity(config);
     const serviceName = config.SERVICE_ID;
     const serviceVersion = config.VERSION;
@@ -88,12 +89,10 @@ export class StandardLogger implements StandardLoggerInterface {
       serviceVersion,
       resolveResourceOptions(config),
     );
-    this.consoleMode = normalizeConsoleLogMode(
+    const consoleMode = normalizeConsoleLogMode(
       config.OPENTELEMETRY_CONSOLE_LOG_MODE,
     );
-    this.logLevel = normalizeLogLevel(config.OPENTELEMETRY_LOG_LEVEL);
-    // Build the exporter options before releasing the previous provider: a bad
-    // re-init must keep the working provider in place.
+    const logLevel = normalizeLogLevel(config.OPENTELEMETRY_LOG_LEVEL);
     const exporterOptions = config.OPENTELEMETRY_COLLECTOR_HTTP_LOGS
       ? buildCollectorExporterOptions(
           config.OPENTELEMETRY_COLLECTOR_HTTP_LOGS,
@@ -101,48 +100,50 @@ export class StandardLogger implements StandardLoggerInterface {
           "OPENTELEMETRY_COLLECTOR_HTTP_LOGS",
         )
       : undefined;
-    // Re-initialisation flushes and unregisters the previous provider first.
+
+    let nextProvider: LoggerProvider | undefined;
+    if (exporterOptions) {
+      const exporter = new OTLPLogExporter(exporterOptions);
+      nextProvider = new LoggerProvider({
+        processors: [
+          new BatchLogRecordProcessor({
+            exporter,
+            maxQueueSize: normalizePositiveInteger(
+              config.OPENTELEMETRY_COLLECTOR_EXPORT_LOGS_MAX_QUEUE_SIZE,
+              2048,
+            ),
+            maxExportBatchSize: normalizePositiveInteger(
+              config.OPENTELEMETRY_COLLECTOR_EXPORT_LOGS_MAX_BATCH_SIZE,
+              512,
+            ),
+            exportTimeoutMillis: normalizePositiveInteger(
+              config.OPENTELEMETRY_COLLECTOR_EXPORT_LOGS_TIMEOUT_MILLIS,
+              30000,
+            ),
+            scheduledDelayMillis:
+              normalizeExportIntervalSeconds(
+                config.OPENTELEMETRY_COLLECTOR_EXPORT_LOGS_INTERVAL_SECONDS,
+                60,
+              ) * 1000,
+          }),
+        ],
+        resource,
+      });
+    }
+
+    // Commit point: the new configuration has been fully validated.
     if (this.loggerProvider) {
       await this.releaseProvider();
     }
+    this.consoleMode = consoleMode;
+    this.logLevel = logLevel;
     this.serviceName = serviceName;
     this.serviceVersion = serviceVersion;
-
-    if (!exporterOptions) {
+    if (!nextProvider) {
       return;
     }
-
-    const exporter = new OTLPLogExporter(exporterOptions);
-
-    this.loggerProvider = new LoggerProvider({
-      processors: [
-        new BatchLogRecordProcessor({
-          exporter,
-          maxQueueSize: normalizePositiveInteger(
-            config.OPENTELEMETRY_COLLECTOR_EXPORT_LOGS_MAX_QUEUE_SIZE,
-            2048,
-          ),
-          maxExportBatchSize: normalizePositiveInteger(
-            config.OPENTELEMETRY_COLLECTOR_EXPORT_LOGS_MAX_BATCH_SIZE,
-            512,
-          ),
-          exportTimeoutMillis: normalizePositiveInteger(
-            config.OPENTELEMETRY_COLLECTOR_EXPORT_LOGS_TIMEOUT_MILLIS,
-            30000,
-          ),
-          scheduledDelayMillis:
-            normalizeExportIntervalSeconds(
-              config.OPENTELEMETRY_COLLECTOR_EXPORT_LOGS_INTERVAL_SECONDS,
-              60,
-            ) * 1000,
-        }),
-      ],
-      resource,
-    });
-
-    this.logger = this.loggerProvider.getLogger(
-      `${this.serviceName}:${this.serviceVersion}`,
-    );
+    this.loggerProvider = nextProvider;
+    this.logger = nextProvider.getLogger(`${serviceName}:${serviceVersion}`);
     this.registerGlobalProvider();
   }
 
