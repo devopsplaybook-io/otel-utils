@@ -4,6 +4,9 @@ export type LogLevel = "trace" | "debug" | "info" | "warn" | "error";
 
 export type Compression = "gzip" | "none";
 
+export type DiagLogLevelName =
+  "none" | "error" | "warn" | "info" | "debug" | "verbose";
+
 export type TraceSampler =
   | "always_on"
   | "always_off"
@@ -35,10 +38,12 @@ export interface ConfigOTelInterface {
   OPENTELEMETRY_COLLECTOR_EXPORT_TRACES_MAX_BATCH_SIZE?: number;
   OPENTELEMETRY_COLLECTOR_EXPORT_TRACES_TIMEOUT_MILLIS?: number;
   OPENTELEMETRY_COLLECTOR_EXPORT_METRICS_TIMEOUT_MILLIS?: number;
+  OPENTELEMETRY_COLLECTOR_EXPORT_METRICS_CONCURRENCY_LIMIT?: number;
   OPENTELEMETRY_COLLECTOR_HTTP_HEADERS?: Record<string, string>;
   OPENTELEMETRY_COLLECTOR_HTTP_TIMEOUT_MILLIS?: number;
   OPENTELEMETRY_COLLECTOR_HTTP_COMPRESSION?: Compression;
   OPENTELEMETRY_CONSOLE_LOG_MODE?: ConsoleLogMode;
   OPENTELEMETRY_LOG_LEVEL?: LogLevel;
+  OPENTELEMETRY_DIAG_LOG_LEVEL?: DiagLogLevelName;
   OPENTELEMETRY_COLLECT_AUTHORIZATION_HEADER?: string;
 }

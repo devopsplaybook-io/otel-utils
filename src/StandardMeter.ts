@@ -27,6 +27,7 @@ import {
   validateServiceIdentity,
 } from "./utils/configValidation";
 import { buildCollectorExporterOptions } from "./utils/exporterConfig";
+import { configureDiagnostics } from "./utils/diagnostics";
 
 let globalMeterProvider: MeterProvider | undefined;
 
@@ -77,7 +78,10 @@ export class StandardMeter {
           config,
           "OPENTELEMETRY_COLLECTOR_HTTP_METRICS",
         ),
-        concurrencyLimit: 5,
+        concurrencyLimit: normalizePositiveInteger(
+          config.OPENTELEMETRY_COLLECTOR_EXPORT_METRICS_CONCURRENCY_LIMIT,
+          5,
+        ),
       });
       const exportIntervalMillis =
         normalizeExportIntervalSeconds(
@@ -116,6 +120,9 @@ export class StandardMeter {
     this.meter = this.meterProvider.getMeter(
       `${this.serviceName}:${this.serviceVersion}`,
     );
+    // Only enable the process-global diag logger once the provider is built, so
+    // a failed construction never changes global diagnostics state.
+    configureDiagnostics(config);
     if (hasCollector) {
       this.registerGlobalProvider();
     }

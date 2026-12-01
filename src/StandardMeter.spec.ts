@@ -142,6 +142,20 @@ describe("StandardMeter", () => {
     await meter.shutdown();
   });
 
+  it("honors a configured metrics concurrency limit", async () => {
+    const meter = makeMeter({
+      SERVICE_ID: "metric-service",
+      VERSION: "1.0.0",
+      OPENTELEMETRY_COLLECTOR_HTTP_METRICS: "http://collector:4318/v1/metrics",
+      OPENTELEMETRY_COLLECTOR_EXPORT_METRICS_CONCURRENCY_LIMIT: 2,
+    });
+
+    expect(mockExporterConstructor).toHaveBeenCalledWith(
+      expect.objectContaining({ concurrencyLimit: 2 }),
+    );
+    await meter.shutdown();
+  });
+
   it("adds the Authorization header when configured", async () => {
     const meter = makeMeter({
       SERVICE_ID: "metric-service",

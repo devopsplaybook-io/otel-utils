@@ -36,6 +36,7 @@ import {
   resolveResourceOptions,
 } from "./utils/createResource";
 import { buildCollectorExporterOptions } from "./utils/exporterConfig";
+import { configureDiagnostics } from "./utils/diagnostics";
 
 let globalTracerProvider: TracerProvider | undefined;
 let contextManagerInitialized = false;
@@ -155,6 +156,9 @@ export class StandardTracer {
       ),
       spanProcessors,
     });
+    // Only enable the process-global diag logger once the provider is built, so
+    // a failed construction never changes global diagnostics state.
+    configureDiagnostics(config);
     // Resolve the tracer from this instance's provider: the global API may be
     // owned by another instance and would silently export through it.
     this.tracer = this.traceProvider.getTracer(

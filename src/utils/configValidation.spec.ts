@@ -2,6 +2,7 @@ import type { ConfigOTelInterface } from "../models/ConfigOTelInterface";
 import {
   normalizeCompression,
   normalizeConsoleLogMode,
+  normalizeDiagLogLevel,
   normalizeExportIntervalSeconds,
   normalizeHeaders,
   normalizeLogLevel,
@@ -493,6 +494,36 @@ describe("configValidation", () => {
       expect(warnSpy).toHaveBeenCalledTimes(1);
       expect(warnSpy).toHaveBeenCalledWith(
         expect.stringContaining("OPENTELEMETRY_LOG_LEVEL"),
+      );
+    });
+  });
+
+  describe("normalizeDiagLogLevel", () => {
+    it("passes every valid level through", () => {
+      expect(normalizeDiagLogLevel("none")).toBe("none");
+      expect(normalizeDiagLogLevel("error")).toBe("error");
+      expect(normalizeDiagLogLevel("warn")).toBe("warn");
+      expect(normalizeDiagLogLevel("info")).toBe("info");
+      expect(normalizeDiagLogLevel("debug")).toBe("debug");
+      expect(normalizeDiagLogLevel("verbose")).toBe("verbose");
+      expect(warnSpy).not.toHaveBeenCalled();
+    });
+
+    it("defaults to none when undefined without warning", () => {
+      expect(normalizeDiagLogLevel(undefined)).toBe("none");
+      expect(warnSpy).not.toHaveBeenCalled();
+    });
+
+    it("defaults to none for a blank string without warning", () => {
+      expect(normalizeDiagLogLevel("   ")).toBe("none");
+      expect(warnSpy).not.toHaveBeenCalled();
+    });
+
+    it("warns once and defaults to none for invalid values", () => {
+      expect(normalizeDiagLogLevel("loud")).toBe("none");
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledWith(
+        '[otel-utils] Invalid OPENTELEMETRY_DIAG_LOG_LEVEL value "loud"; expected "none", "error", "warn", "info", "debug" or "verbose". Defaulting to "none".',
       );
     });
   });

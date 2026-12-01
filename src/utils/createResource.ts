@@ -1,4 +1,7 @@
-import { resourceFromAttributes } from "@opentelemetry/resources";
+import {
+  defaultResource,
+  resourceFromAttributes,
+} from "@opentelemetry/resources";
 import {
   ATTR_DEPLOYMENT_ENVIRONMENT_NAME,
   ATTR_NETWORK_LOCAL_ADDRESS,
@@ -44,7 +47,10 @@ export function createOTelResource(
     attributes[ATTR_DEPLOYMENT_ENVIRONMENT_NAME] =
       options.deploymentEnvironmentName;
   }
-  return resourceFromAttributes(attributes);
+  // Start from the SDK default resource so telemetry.sdk.* is always present,
+  // then merge the dedicated attributes on top: merge() gives the argument
+  // precedence, so identity and custom attributes still win over the defaults.
+  return defaultResource().merge(resourceFromAttributes(attributes));
 }
 
 export function resolveResourceOptions(
