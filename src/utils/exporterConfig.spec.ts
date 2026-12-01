@@ -142,6 +142,35 @@ describe("buildCollectorExporterOptions", () => {
         ),
       ).toThrow("OPENTELEMETRY_COLLECTOR_HTTP_HEADERS must be an object");
     });
+
+    it("rejects a bearer token containing control characters before warning", () => {
+      expect(() =>
+        buildCollectorExporterOptions(
+          "http://collector:4318/v1/traces",
+          config({ OPENTELEMETRY_COLLECT_AUTHORIZATION_HEADER: "se\ncret" }),
+          VARIABLE,
+        ),
+      ).toThrow(
+        "[otel-utils] OPENTELEMETRY_COLLECT_AUTHORIZATION_HEADER must not contain CR/LF or other control characters",
+      );
+      expect(warnSpy).not.toHaveBeenCalled();
+    });
+
+    it("rejects a header value containing CR/LF at config time", () => {
+      expect(() =>
+        buildCollectorExporterOptions(
+          URL,
+          config({
+            OPENTELEMETRY_COLLECTOR_HTTP_HEADERS: {
+              "X-Tenant": "bad\r\nvalue",
+            },
+          }),
+          VARIABLE,
+        ),
+      ).toThrow(
+        '[otel-utils] OPENTELEMETRY_COLLECTOR_HTTP_HEADERS["X-Tenant"] must not contain CR/LF or other control characters',
+      );
+    });
   });
 
   describe("plain HTTP warning", () => {

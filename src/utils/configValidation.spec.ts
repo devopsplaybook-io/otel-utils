@@ -98,10 +98,27 @@ describe("configValidation", () => {
       expect(normalizeExportIntervalSeconds(-Infinity, 60)).toBe(60);
     });
 
+    it("coerces numeric strings", () => {
+      expect(normalizeExportIntervalSeconds("5", 60)).toBe(5);
+      expect(normalizeExportIntervalSeconds("5000", 60)).toBe(5000);
+      expect(normalizeExportIntervalSeconds(" 5 ", 60)).toBe(5);
+    });
+
     it("clamps finite values below one second", () => {
       expect(normalizeExportIntervalSeconds(0, 60)).toBe(1);
       expect(normalizeExportIntervalSeconds(-1, 60)).toBe(1);
       expect(normalizeExportIntervalSeconds(0.5, 60)).toBe(1);
+      expect(normalizeExportIntervalSeconds("0.5", 60)).toBe(1);
+      expect(normalizeExportIntervalSeconds("0", 60)).toBe(1);
+      expect(normalizeExportIntervalSeconds("-1", 60)).toBe(1);
+    });
+
+    it("returns the default for blank, unparsable or non-numeric values", () => {
+      expect(normalizeExportIntervalSeconds("", 60)).toBe(60);
+      expect(normalizeExportIntervalSeconds("   ", 60)).toBe(60);
+      expect(normalizeExportIntervalSeconds("abc", 60)).toBe(60);
+      expect(normalizeExportIntervalSeconds({}, 60)).toBe(60);
+      expect(normalizeExportIntervalSeconds(true, 60)).toBe(60);
     });
 
     it("keeps values of at least one second", () => {
@@ -118,6 +135,20 @@ describe("configValidation", () => {
       expect(normalizePositiveInteger(0, 2048)).toBe(2048);
       expect(normalizePositiveInteger(-1, 2048)).toBe(2048);
       expect(normalizePositiveInteger(1.5, 2048)).toBe(2048);
+    });
+
+    it("coerces numeric strings", () => {
+      expect(normalizePositiveInteger("5000", 2048)).toBe(5000);
+      expect(normalizePositiveInteger(" 1024 ", 2048)).toBe(1024);
+    });
+
+    it("returns the default for invalid numeric strings and other types", () => {
+      expect(normalizePositiveInteger("1.5", 2048)).toBe(2048);
+      expect(normalizePositiveInteger("0", 2048)).toBe(2048);
+      expect(normalizePositiveInteger("-1", 2048)).toBe(2048);
+      expect(normalizePositiveInteger("", 2048)).toBe(2048);
+      expect(normalizePositiveInteger("abc", 2048)).toBe(2048);
+      expect(normalizePositiveInteger({}, 2048)).toBe(2048);
     });
 
     it("keeps positive integers", () => {
@@ -222,6 +253,23 @@ describe("configValidation", () => {
         '[otel-utils] OPENTELEMETRY_COLLECTOR_HTTP_HEADERS["X-Tenant"] must be a string',
       );
     });
+
+    it.each(["a\r\nb", "a\nb", "a\rb", "a\tb"])(
+      "rejects header values with control characters naming the key: %p",
+      (headerValue) => {
+        expect(() => normalizeHeaders({ "X-Tenant": headerValue })).toThrow(
+          '[otel-utils] OPENTELEMETRY_COLLECTOR_HTTP_HEADERS["X-Tenant"] must not contain CR/LF or other control characters',
+        );
+      },
+    );
+
+    it("rejects header names with control characters", () => {
+      expect(() => normalizeHeaders({ "X-Bad\nName": "value" })).toThrow(
+        `[otel-utils] OPENTELEMETRY_COLLECTOR_HTTP_HEADERS header name ${JSON.stringify(
+          "X-Bad\nName",
+        )} must not contain CR/LF or other control characters`,
+      );
+    });
   });
 
   describe("normalizeCompression", () => {
@@ -324,7 +372,7 @@ describe("configValidation", () => {
       },
     );
 
-    it.each([-0.1, 1.1, NaN, Infinity, "0.5"])(
+    it.each([-0.1, 1.1, NaN, Infinity, "abc"])(
       "warns once and defaults the ratio to 1 for the invalid value %p",
       (ratio) => {
         expect(resolveTraceSampler("traceidratio", ratio).ratio).toBe(1);
@@ -334,6 +382,17 @@ describe("configValidation", () => {
         );
       },
     );
+
+    it("coerces a numeric string ratio without warning", () => {
+      expect(resolveTraceSampler("traceidratio", "0.5")).toEqual({
+        sampler: "traceidratio",
+        ratio: 0.5,
+      });
+      expect(resolveTraceSampler("parentbased_traceidratio", " 0.25 ")).toEqual(
+        { sampler: "parentbased_traceidratio", ratio: 0.25 },
+      );
+      expect(warnSpy).not.toHaveBeenCalled();
+    });
 
     it("ignores the ratio for non-ratio samplers without warning", () => {
       expect(resolveTraceSampler("always_on", 5)).toEqual({
@@ -393,6 +452,15 @@ describe("configValidation", () => {
     it("passes a non-empty string through", () => {
       expect(
         normalizeOptionalIdentityValue("pod-1", "SERVICE_INSTANCE_ID"),
+      ).toBe("pod-1");
+    });
+
+    it("trims surrounding whitespace from non-blank values", () => {
+      expect(
+        normalizeOptionalIdentityValue(" prod ", "DEPLOYMENT_ENVIRONMENT_NAME"),
+      ).toBe("prod");
+      expect(
+        normalizeOptionalIdentityValue("\tpod-1 ", "SERVICE_INSTANCE_ID"),
       ).toBe("pod-1");
     });
 

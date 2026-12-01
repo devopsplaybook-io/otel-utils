@@ -520,17 +520,25 @@ describe("StandardLogger", () => {
       await expect(logger.shutdown()).resolves.toBeUndefined();
     });
 
-    it("keeps the previous provider when a re-initialisation is invalid", async () => {
+    it("keeps the previous provider, console mode and log level when a re-initialisation is invalid", async () => {
       const logger = makeLogger();
       await logger.initOTel(collectorConfig("https://collector-1/v1/logs"));
       logger.createModuleLogger("billing").info("before-invalid-reinit");
+      expect(logger.getConsoleMode()).toBe("always");
+      expect(logger.getLogLevel()).toBe("info");
 
       await expect(
-        logger.initOTel(collectorConfig("ftp://collector-2/v1/logs")),
+        logger.initOTel({
+          ...collectorConfig("ftp://collector-2/v1/logs"),
+          OPENTELEMETRY_CONSOLE_LOG_MODE: "never",
+          OPENTELEMETRY_LOG_LEVEL: "debug",
+        }),
       ).rejects.toThrow(
         "[otel-utils] OPENTELEMETRY_COLLECTOR_HTTP_LOGS must be a valid http(s) URL",
       );
 
+      expect(logger.getConsoleMode()).toBe("always");
+      expect(logger.getLogLevel()).toBe("info");
       expect(logger.getLogger()).toBeDefined();
       logger.createModuleLogger("billing").info("after-invalid-reinit");
       await logger.shutdown();
@@ -542,6 +550,43 @@ describe("StandardLogger", () => {
           "[billing] after-invalid-reinit",
         ]),
       );
+    });
+
+    it("applies the new console mode and log level on a successful re-initialisation", async () => {
+      const logger = makeLogger();
+      await logger.initOTel({
+        ...collectorConfig("https://collector-1/v1/logs"),
+        OPENTELEMETRY_CONSOLE_LOG_MODE: "always",
+        OPENTELEMETRY_LOG_LEVEL: "info",
+      });
+
+      await logger.initOTel({
+        ...collectorConfig("https://collector-2/v1/logs"),
+        OPENTELEMETRY_CONSOLE_LOG_MODE: "never",
+        OPENTELEMETRY_LOG_LEVEL: "debug",
+      });
+
+      expect(logger.getConsoleMode()).toBe("never");
+      expect(logger.getLogLevel()).toBe("debug");
+      expect(loggerProviderOptions()).toHaveLength(2);
+      await logger.shutdown();
+    });
+
+    it("rejects header values containing CR/LF without creating an exporter", async () => {
+      const logger = makeLogger();
+
+      await expect(
+        logger.initOTel({
+          ...collectorConfig("https://collector/v1/logs"),
+          OPENTELEMETRY_COLLECTOR_HTTP_HEADERS: { "X-Tenant": "bad\r\nvalue" },
+        }),
+      ).rejects.toThrow(
+        '[otel-utils] OPENTELEMETRY_COLLECTOR_HTTP_HEADERS["X-Tenant"] must not contain CR/LF or other control characters',
+      );
+
+      expect(mockExporterConstructor).not.toHaveBeenCalled();
+      expect(logger.getLogger()).toBeUndefined();
+      await expect(logger.shutdown()).resolves.toBeUndefined();
     });
   });
 
