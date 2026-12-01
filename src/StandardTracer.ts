@@ -1,5 +1,6 @@
 import {
   context,
+  createContextKey,
   defaultTextMapSetter,
   ROOT_CONTEXT,
   trace,
@@ -39,7 +40,11 @@ import { buildCollectorExporterOptions } from "./utils/exporterConfig";
 import { configureDiagnostics } from "./utils/diagnostics";
 
 let globalTracerProvider: TracerProvider | undefined;
-let contextManagerInitialized = false;
+let ownsContextManager = false;
+let contextManagerWarningEmitted = false;
+const CONTEXT_MANAGER_PROBE_KEY = createContextKey(
+  "otel-utils.context-manager-probe",
+);
 
 function getRegisteredTracerProvider(): unknown {
   const provider = trace.getTracerProvider() as unknown as {
@@ -176,6 +181,9 @@ export class StandardTracer {
   }
 
   public forceFlush(): Promise<void> {
+    if (this.shutdownPromise) {
+      return Promise.resolve();
+    }
     return this.traceProvider.forceFlush();
   }
 
@@ -257,17 +265,50 @@ export class StandardTracer {
   }
 }
 
-function initializeContextManager(): void {
-  if (contextManagerInitialized) {
+/**
+ * `@opentelemetry/api` 1.10 exposes no `getGlobalContextManager()`, so probe the
+ * active global manager with a sentinel value. A no-op manager returns
+ * `ROOT_CONTEXT` and the probe is false.
+ */
+function isGlobalContextManagerInstalled(): boolean {
+  return context.with(
+    ROOT_CONTEXT.setValue(CONTEXT_MANAGER_PROBE_KEY, true),
+    () => context.active().getValue(CONTEXT_MANAGER_PROBE_KEY) === true,
+  );
+}
+
+function warnContextManagerAlreadyRegistered(): void {
+  if (contextManagerWarningEmitted) {
     return;
   }
-  contextManagerInitialized = true;
+  contextManagerWarningEmitted = true;
+  console.warn(
+    "[otel-utils] A global context manager is already registered; StandardTracer will keep using it for context propagation.",
+  );
+}
+
+/**
+ * Installs the `AsyncLocalStorage` context manager unless a global manager is
+ * already registered. The guard is derived from the live global state (not a
+ * one-shot flag), so a manager disabled externally (e.g.
+ * `NodeSDK.shutdown()` -> `context.disable()`) is re-installed on the next
+ * construction. An externally registered manager is never replaced.
+ */
+function initializeContextManager(): void {
+  if (isGlobalContextManagerInstalled()) {
+    // Keep ours, or a manager registered by someone else (warn once).
+    if (!ownsContextManager) {
+      warnContextManagerAlreadyRegistered();
+    }
+    return;
+  }
   const contextManager = new AsyncLocalStorageContextManager();
   if (context.setGlobalContextManager(contextManager)) {
     contextManager.enable();
-  } else {
-    console.warn(
-      "[otel-utils] A global context manager is already registered; StandardTracer will keep using it for context propagation.",
-    );
+    ownsContextManager = true;
+    return;
   }
+  // Lost a race with another registration between the probe and the set.
+  ownsContextManager = false;
+  warnContextManagerAlreadyRegistered();
 }
