@@ -1,6 +1,6 @@
 {
   "name": "@devopsplaybook.io/otel-utils",
-  "version": "1.17.0",
+  "version": "1.17.1",
   "description": "Utility to simplify integration with Open Telemetry",
   "keywords": [
     "Open",
@@ -45,17 +45,17 @@
   },
   "dependencies": {
     "@opentelemetry/api": "^1.10.0",
-    "@opentelemetry/context-async-hooks": "^3.1.1",
-    "@opentelemetry/core": "^3.1.1",
-    "@opentelemetry/exporter-logs-otlp-http": "^0.301.2",
-    "@opentelemetry/exporter-metrics-otlp-http": "^0.301.2",
-    "@opentelemetry/exporter-trace-otlp-http": "^0.301.2",
+    "@opentelemetry/context-async-hooks": "^3.1.2",
+    "@opentelemetry/core": "^3.1.2",
+    "@opentelemetry/exporter-logs-otlp-http": "^0.302.0",
+    "@opentelemetry/exporter-metrics-otlp-http": "^0.302.0",
+    "@opentelemetry/exporter-trace-otlp-http": "^0.302.0",
     "@opentelemetry/id-generator-aws-xray": "^3.0.1",
-    "@opentelemetry/otlp-exporter-base": "^0.301.2",
-    "@opentelemetry/resources": "^3.1.1",
-    "@opentelemetry/sdk-logs": "^3.1.1",
-    "@opentelemetry/sdk-metrics": "^3.1.1",
-    "@opentelemetry/sdk-trace": "^3.1.1",
+    "@opentelemetry/otlp-exporter-base": "^0.302.0",
+    "@opentelemetry/resources": "^3.1.2",
+    "@opentelemetry/sdk-logs": "^3.1.2",
+    "@opentelemetry/sdk-metrics": "^3.1.2",
+    "@opentelemetry/sdk-trace": "^3.1.2",
     "@opentelemetry/semantic-conventions": "^1.45.0"
   },
   "devDependencies": {
@@ -64,8 +64,8 @@
     "@types/jest": "^30.0.0",
     "@types/node": "^26.6.11",
     "jest": "^30.5.2",
-    "oxlint": "^1.95.0",
-    "prettier": "^3.10.1",
+    "oxlint": "^1.96.0",
+    "prettier": "^3.10.2",
     "typescript": "^7.0.2"
   },
   "publishConfig": {
