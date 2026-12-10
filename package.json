@@ -1,6 +1,6 @@
 {
   "name": "@devopsplaybook.io/otel-utils",
-  "version": "1.17.1",
+  "version": "1.17.2",
   "description": "Utility to simplify integration with Open Telemetry",
   "keywords": [
     "Open",
@@ -59,12 +59,12 @@
     "@opentelemetry/semantic-conventions": "^1.45.0"
   },
   "devDependencies": {
-    "@swc/core": "^1.16.22",
+    "@swc/core": "^1.16.30",
     "@swc/jest": "^0.2.39",
     "@types/jest": "^30.0.0",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "jest": "^30.5.2",
-    "oxlint": "^1.96.0",
+    "oxlint": "^1.97.0",
     "prettier": "^3.10.2",
     "typescript": "^7.0.2"
   },
