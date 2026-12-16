@@ -488,6 +488,21 @@ describe("StandardMeter", () => {
       expect(warnSpy).not.toHaveBeenCalled();
       await meter.shutdown();
     });
+
+    it("warns once without printing a generic Authorization header over plain HTTP", async () => {
+      const meter = makeMeter({
+        ...meterConfig("metric-service", "http://collector/v1/metrics"),
+        OPENTELEMETRY_COLLECTOR_HTTP_HEADERS: {
+          authorization: "Bearer generic-secret",
+        },
+      });
+
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      const message = warnSpy.mock.calls[0][0] as string;
+      expect(message).toContain("plain HTTP");
+      expect(message).not.toContain("generic-secret");
+      await meter.shutdown();
+    });
   });
 
   describe("exporter validation", () => {
@@ -510,6 +525,26 @@ describe("StandardMeter", () => {
         }),
       ).toThrow(
         '[otel-utils] OPENTELEMETRY_COLLECTOR_HTTP_HEADERS["X-Tenant"] must be a string',
+      );
+      expect(mockExporterConstructor).not.toHaveBeenCalled();
+    });
+
+    it("rejects invalid header names and values at initialization naming the field", () => {
+      expect(() =>
+        makeMeter({
+          ...meterConfig("metric-service", "https://collector/v1/metrics"),
+          OPENTELEMETRY_COLLECTOR_HTTP_HEADERS: { "X Foo": "value" },
+        }),
+      ).toThrow(
+        '[otel-utils] OPENTELEMETRY_COLLECTOR_HTTP_HEADERS header name "X Foo" must be a valid HTTP header name (RFC 7230 token)',
+      );
+      expect(() =>
+        makeMeter({
+          ...meterConfig("metric-service", "https://collector/v1/metrics"),
+          OPENTELEMETRY_COLLECTOR_HTTP_HEADERS: { "X-Tenant": "emoji 😀" },
+        }),
+      ).toThrow(
+        '[otel-utils] OPENTELEMETRY_COLLECTOR_HTTP_HEADERS["X-Tenant"] must contain only ISO-8859-1 characters allowed in an HTTP header value',
       );
       expect(mockExporterConstructor).not.toHaveBeenCalled();
     });
@@ -622,6 +657,25 @@ describe("StandardMeter", () => {
         (metricReaderOptions()[0] as { exportIntervalMillis: number })
           .exportIntervalMillis,
       ).toBe(60000);
+      await meter.shutdown();
+    });
+
+    it("accepts numeric strings for interval, timeout and concurrency limit", async () => {
+      const meter = makeMeter({
+        ...meterConfig("metric-service", "https://collector/v1/metrics"),
+        OPENTELEMETRY_COLLECTOR_EXPORT_METRICS_INTERVAL_SECONDS: "15",
+        OPENTELEMETRY_COLLECTOR_EXPORT_METRICS_TIMEOUT_MILLIS: "10000",
+        OPENTELEMETRY_COLLECTOR_EXPORT_METRICS_CONCURRENCY_LIMIT: "7",
+      });
+
+      expect(metricReaderOptions()[0]).toEqual({
+        exporter: expect.anything(),
+        exportIntervalMillis: 15000,
+        exportTimeoutMillis: 10000,
+      });
+      expect(mockExporterConstructor).toHaveBeenCalledWith(
+        expect.objectContaining({ concurrencyLimit: 7 }),
+      );
       await meter.shutdown();
     });
   });
@@ -768,6 +822,26 @@ describe("StandardMeter", () => {
       expect(
         resourceMetrics.resource.attributes[ATTR_DEPLOYMENT_ENVIRONMENT_NAME],
       ).toBeUndefined();
+    });
+
+    it("trims padded SERVICE_ID and VERSION in the resource and metric prefixes", async () => {
+      const meter = makeMeter({
+        SERVICE_ID: " billing ",
+        VERSION: " 2.0.0 ",
+        OPENTELEMETRY_COLLECTOR_HTTP_METRICS: "http://collector/v1/metrics",
+      });
+
+      meter.createCounter("requests.total").add(1);
+      await meter.shutdown();
+
+      const [resourceMetrics] = lastExporter().getMetrics();
+      expect(resourceMetrics.resource.attributes["service.name"]).toBe(
+        "billing",
+      );
+      expect(resourceMetrics.resource.attributes["service.version"]).toBe(
+        "2.0.0",
+      );
+      expect(metricNames(lastExporter())).toContain("billing.requests.total");
     });
   });
 

@@ -32,17 +32,68 @@ function stringify(value: unknown): string {
   }
 }
 
+export function collectRedactionSecrets(
+  config: Pick<
+    ConfigOTelInterface,
+    | "OPENTELEMETRY_COLLECT_AUTHORIZATION_HEADER"
+    | "OPENTELEMETRY_COLLECTOR_HTTP_HEADERS"
+  >,
+): string[] {
+  const secrets = new Set<string>();
+  const addSecret = (value: unknown): void => {
+    if (typeof value === "string" && value.length > 0) {
+      secrets.add(value);
+    }
+  };
+  addSecret(config.OPENTELEMETRY_COLLECT_AUTHORIZATION_HEADER);
+  const headers = config.OPENTELEMETRY_COLLECTOR_HTTP_HEADERS as unknown;
+  if (
+    typeof headers === "object" &&
+    headers !== null &&
+    !Array.isArray(headers)
+  ) {
+    for (const [name, value] of Object.entries(
+      headers as Record<string, unknown>,
+    )) {
+      if (name.toLowerCase() !== "authorization" || typeof value !== "string") {
+        continue;
+      }
+      const trimmed = value.trim();
+      if (trimmed.length === 0) {
+        continue;
+      }
+      secrets.add(trimmed);
+      const separatorIndex = trimmed.indexOf(" ");
+      if (separatorIndex !== -1) {
+        const credential = trimmed.slice(separatorIndex + 1).trim();
+        if (credential.length > 0) {
+          secrets.add(credential);
+        }
+      }
+    }
+  }
+  return [...secrets].sort((left, right) => right.length - left.length);
+}
+
 /**
- * Builds a `DiagLogger` that writes to the console and redacts the collector
- * bearer token from every logged argument. Console methods are looked up at
- * call time so they can be spied on and so nothing is cached at import.
+ * Builds a `DiagLogger` that writes to the console and redacts the configured
+ * collector secrets from every logged argument. Console methods are looked up
+ * at call time so they can be spied on and so nothing is cached at import.
  */
-export function createRedactingConsoleLogger(token?: string): DiagLogger {
+export function createRedactingConsoleLogger(
+  tokenOrTokens?: string | readonly string[],
+): DiagLogger {
+  const candidates =
+    typeof tokenOrTokens === "string" ? [tokenOrTokens] : (tokenOrTokens ?? []);
+  const secrets = [...candidates]
+    .filter((secret) => typeof secret === "string" && secret.length > 0)
+    .sort((left, right) => right.length - left.length);
   const format = (args: unknown[]): string => {
-    const message = args.map(stringify).join(" ");
-    const redacted =
-      token && token.length > 0 ? message.split(token).join(REDACTED) : message;
-    return `${PREFIX} ${redacted}`;
+    let message = args.map(stringify).join(" ");
+    for (const secret of secrets) {
+      message = message.split(secret).join(REDACTED);
+    }
+    return `${PREFIX} ${message}`;
   };
   return {
     error: (...args: unknown[]) => console.error(format(args)),
@@ -63,6 +114,7 @@ export function configureDiagnostics(
     ConfigOTelInterface,
     | "OPENTELEMETRY_DIAG_LOG_LEVEL"
     | "OPENTELEMETRY_COLLECT_AUTHORIZATION_HEADER"
+    | "OPENTELEMETRY_COLLECTOR_HTTP_HEADERS"
   >,
 ): void {
   const level = normalizeDiagLogLevel(config.OPENTELEMETRY_DIAG_LOG_LEVEL);
@@ -70,9 +122,7 @@ export function configureDiagnostics(
     return;
   }
   diag.setLogger(
-    createRedactingConsoleLogger(
-      config.OPENTELEMETRY_COLLECT_AUTHORIZATION_HEADER,
-    ),
+    createRedactingConsoleLogger(collectRedactionSecrets(config)),
     {
       logLevel: DIAG_LEVEL_VALUES[level],
       suppressOverrideMessage: true,

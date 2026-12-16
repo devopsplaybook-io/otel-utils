@@ -390,6 +390,41 @@ describe("StandardTracer", () => {
 
       expect(warnSpy).not.toHaveBeenCalled();
     });
+
+    it("warns once without printing a generic Authorization header over plain HTTP", () => {
+      makeTracer({
+        ...tracerConfig("export-service", "http://collector/v1/traces"),
+        OPENTELEMETRY_COLLECTOR_HTTP_HEADERS: {
+          "X-Tenant": "acme",
+          Authorization: "Bearer generic-secret",
+        },
+      });
+
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      const message = warnSpy.mock.calls[0][0] as string;
+      expect(message).toContain("plain HTTP");
+      expect(message).not.toContain("generic-secret");
+    });
+
+    it("rejects invalid header names and values at initialization naming the field", () => {
+      expect(() =>
+        makeTracer({
+          ...tracerConfig("export-service", "https://collector/v1/traces"),
+          OPENTELEMETRY_COLLECTOR_HTTP_HEADERS: { "X Foo": "value" },
+        }),
+      ).toThrow(
+        '[otel-utils] OPENTELEMETRY_COLLECTOR_HTTP_HEADERS header name "X Foo" must be a valid HTTP header name (RFC 7230 token)',
+      );
+      expect(() =>
+        makeTracer({
+          ...tracerConfig("export-service", "https://collector/v1/traces"),
+          OPENTELEMETRY_COLLECTOR_HTTP_HEADERS: { "X-Tenant": "emoji 😀" },
+        }),
+      ).toThrow(
+        '[otel-utils] OPENTELEMETRY_COLLECTOR_HTTP_HEADERS["X-Tenant"] must contain only ISO-8859-1 characters allowed in an HTTP header value',
+      );
+      expect(mockExporterConstructor).not.toHaveBeenCalled();
+    });
   });
 
   describe("trace batch tunables", () => {
@@ -413,6 +448,24 @@ describe("StandardTracer", () => {
         OPENTELEMETRY_COLLECTOR_EXPORT_TRACES_MAX_QUEUE_SIZE: 4096,
         OPENTELEMETRY_COLLECTOR_EXPORT_TRACES_MAX_BATCH_SIZE: 1024,
         OPENTELEMETRY_COLLECTOR_EXPORT_TRACES_TIMEOUT_MILLIS: 15000,
+      });
+
+      expect(batchProcessorOptions()[0]).toEqual({
+        exporter: expect.anything(),
+        scheduledDelayMillis: 2000,
+        maxQueueSize: 4096,
+        maxExportBatchSize: 1024,
+        exportTimeoutMillis: 15000,
+      });
+    });
+
+    it("accepts numeric strings for batch values", () => {
+      makeTracer({
+        ...tracerConfig("batch-service", "https://collector/v1/traces"),
+        OPENTELEMETRY_COLLECTOR_EXPORT_TRACES_INTERVAL_SECONDS: "2",
+        OPENTELEMETRY_COLLECTOR_EXPORT_TRACES_MAX_QUEUE_SIZE: "4096",
+        OPENTELEMETRY_COLLECTOR_EXPORT_TRACES_MAX_BATCH_SIZE: "1024",
+        OPENTELEMETRY_COLLECTOR_EXPORT_TRACES_TIMEOUT_MILLIS: "15000",
       });
 
       expect(batchProcessorOptions()[0]).toEqual({
@@ -876,6 +929,23 @@ describe("StandardTracer", () => {
       expect(
         span.resource.attributes[ATTR_DEPLOYMENT_ENVIRONMENT_NAME],
       ).toBeUndefined();
+    });
+
+    it("trims padded SERVICE_ID and VERSION in the resource, route and tracer name", async () => {
+      const tracer = makeTracer({
+        SERVICE_ID: " billing ",
+        VERSION: " 1.2.3 ",
+        OPENTELEMETRY_COLLECTOR_HTTP_TRACES: "http://collector/v1/traces",
+      });
+
+      const span = tracer.startSpan("trimmed");
+      expect(span.attributes[ATTR_HTTP_ROUTE]).toBe("billing-1.2.3-trimmed");
+      span.end();
+      await tracer.shutdown();
+
+      const [exported] = exporterAt(0).getExportedSpans();
+      expect(exported.resource.attributes["service.name"]).toBe("billing");
+      expect(exported.resource.attributes["service.version"]).toBe("1.2.3");
     });
   });
 });

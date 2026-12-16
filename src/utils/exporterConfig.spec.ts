@@ -171,6 +171,47 @@ describe("buildCollectorExporterOptions", () => {
         '[otel-utils] OPENTELEMETRY_COLLECTOR_HTTP_HEADERS["X-Tenant"] must not contain CR/LF or other control characters',
       );
     });
+
+    it("rejects an invalid header name at config time naming the field", () => {
+      expect(() =>
+        buildCollectorExporterOptions(
+          URL,
+          config({
+            OPENTELEMETRY_COLLECTOR_HTTP_HEADERS: { "X Foo": "value" },
+          }),
+          VARIABLE,
+        ),
+      ).toThrow(
+        '[otel-utils] OPENTELEMETRY_COLLECTOR_HTTP_HEADERS header name "X Foo" must be a valid HTTP header name (RFC 7230 token)',
+      );
+    });
+
+    it("rejects a header value with non-Latin-1 characters naming the key", () => {
+      expect(() =>
+        buildCollectorExporterOptions(
+          URL,
+          config({
+            OPENTELEMETRY_COLLECTOR_HTTP_HEADERS: { "X-Tenant": "emoji 😀" },
+          }),
+          VARIABLE,
+        ),
+      ).toThrow(
+        '[otel-utils] OPENTELEMETRY_COLLECTOR_HTTP_HEADERS["X-Tenant"] must contain only ISO-8859-1 characters allowed in an HTTP header value',
+      );
+    });
+
+    it("rejects a bearer token with non-Latin-1 characters before warning", () => {
+      expect(() =>
+        buildCollectorExporterOptions(
+          "http://collector:4318/v1/traces",
+          config({ OPENTELEMETRY_COLLECT_AUTHORIZATION_HEADER: "se😀cret" }),
+          VARIABLE,
+        ),
+      ).toThrow(
+        "[otel-utils] OPENTELEMETRY_COLLECT_AUTHORIZATION_HEADER must contain only ISO-8859-1 characters allowed in an HTTP header value",
+      );
+      expect(warnSpy).not.toHaveBeenCalled();
+    });
   });
 
   describe("plain HTTP warning", () => {
@@ -204,6 +245,75 @@ describe("buildCollectorExporterOptions", () => {
         VARIABLE,
       );
 
+      expect(warnSpy).not.toHaveBeenCalled();
+    });
+
+    it.each(["Authorization", "authorization", "AUTHORIZATION"])(
+      "warns once without printing the value for a generic %s header over http",
+      (headerName) => {
+        buildCollectorExporterOptions(
+          "http://collector:4318/v1/traces",
+          config({
+            OPENTELEMETRY_COLLECTOR_HTTP_HEADERS: {
+              [headerName]: "Bearer generic-secret",
+            },
+          }),
+          VARIABLE,
+        );
+
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+        const message = warnSpy.mock.calls[0][0] as string;
+        expect(message).toContain("plain HTTP");
+        expect(message).toContain("OPENTELEMETRY_COLLECTOR_HTTP_HEADERS");
+        expect(message).not.toContain("generic-secret");
+      },
+    );
+
+    it("does not warn for a generic authorization header over https", () => {
+      buildCollectorExporterOptions(
+        URL,
+        config({
+          OPENTELEMETRY_COLLECTOR_HTTP_HEADERS: {
+            Authorization: "Bearer generic-secret",
+          },
+        }),
+        VARIABLE,
+      );
+
+      expect(warnSpy).not.toHaveBeenCalled();
+    });
+
+    it("replaces a generic authorization header and warns once with the bearer wording", () => {
+      const options = buildCollectorExporterOptions(
+        "http://collector:4318/v1/traces",
+        config({
+          OPENTELEMETRY_COLLECTOR_HTTP_HEADERS: {
+            Authorization: "Bearer generic-secret",
+          },
+          OPENTELEMETRY_COLLECT_AUTHORIZATION_HEADER: "secret",
+        }),
+        VARIABLE,
+      );
+
+      expect(options.headers).toEqual({ Authorization: "Bearer secret" });
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      const message = warnSpy.mock.calls[0][0] as string;
+      expect(message).toContain("OPENTELEMETRY_COLLECT_AUTHORIZATION_HEADER");
+      expect(message).not.toContain("secret");
+      expect(message).not.toContain("generic-secret");
+    });
+
+    it("throws on invalid headers before emitting the plain HTTP warning", () => {
+      expect(() =>
+        buildCollectorExporterOptions(
+          "http://collector:4318/v1/traces",
+          config({
+            OPENTELEMETRY_COLLECTOR_HTTP_HEADERS: { "X Foo": "value" },
+            OPENTELEMETRY_COLLECT_AUTHORIZATION_HEADER: "secret",
+          }),
+          VARIABLE,
+        ),
+      ).toThrow("must be a valid HTTP header name");
       expect(warnSpy).not.toHaveBeenCalled();
     });
   });

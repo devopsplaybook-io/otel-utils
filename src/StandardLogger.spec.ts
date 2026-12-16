@@ -406,6 +406,26 @@ describe("StandardLogger", () => {
       await logger.shutdown();
     });
 
+    it("accepts numeric strings for batch values", async () => {
+      const logger = makeLogger();
+      await logger.initOTel({
+        ...collectorConfig("http://collector/v1/logs"),
+        OPENTELEMETRY_COLLECTOR_EXPORT_LOGS_INTERVAL_SECONDS: "5",
+        OPENTELEMETRY_COLLECTOR_EXPORT_LOGS_MAX_QUEUE_SIZE: "4096",
+        OPENTELEMETRY_COLLECTOR_EXPORT_LOGS_MAX_BATCH_SIZE: "1024",
+        OPENTELEMETRY_COLLECTOR_EXPORT_LOGS_TIMEOUT_MILLIS: "15000",
+      });
+
+      expect(batchProcessorOptions()[0]).toEqual({
+        exporter: expect.anything(),
+        maxQueueSize: 4096,
+        maxExportBatchSize: 1024,
+        exportTimeoutMillis: 15000,
+        scheduledDelayMillis: 5000,
+      });
+      await logger.shutdown();
+    });
+
     it.each([0, -5, 0.5])(
       "clamps the log export interval of %p seconds to one second",
       async (interval) => {
@@ -485,6 +505,22 @@ describe("StandardLogger", () => {
       expect(warnSpy).not.toHaveBeenCalled();
       await logger.shutdown();
     });
+
+    it("warns once without printing a generic Authorization header over plain HTTP", async () => {
+      const logger = makeLogger();
+      await logger.initOTel({
+        ...collectorConfig("http://collector/v1/logs"),
+        OPENTELEMETRY_COLLECTOR_HTTP_HEADERS: {
+          Authorization: "Bearer generic-secret",
+        },
+      });
+
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      const message = warnSpy.mock.calls[0][0] as string;
+      expect(message).toContain("plain HTTP");
+      expect(message).not.toContain("generic-secret");
+      await logger.shutdown();
+    });
   });
 
   describe("exporter validation", () => {
@@ -517,6 +553,31 @@ describe("StandardLogger", () => {
       );
 
       expect(mockExporterConstructor).not.toHaveBeenCalled();
+      await expect(logger.shutdown()).resolves.toBeUndefined();
+    });
+
+    it("rejects invalid header names and values at initialization naming the field", async () => {
+      const logger = makeLogger();
+
+      await expect(
+        logger.initOTel({
+          ...collectorConfig("https://collector/v1/logs"),
+          OPENTELEMETRY_COLLECTOR_HTTP_HEADERS: { "X Foo": "value" },
+        }),
+      ).rejects.toThrow(
+        '[otel-utils] OPENTELEMETRY_COLLECTOR_HTTP_HEADERS header name "X Foo" must be a valid HTTP header name (RFC 7230 token)',
+      );
+      await expect(
+        logger.initOTel({
+          ...collectorConfig("https://collector/v1/logs"),
+          OPENTELEMETRY_COLLECTOR_HTTP_HEADERS: { "X-Tenant": "emoji 😀" },
+        }),
+      ).rejects.toThrow(
+        '[otel-utils] OPENTELEMETRY_COLLECTOR_HTTP_HEADERS["X-Tenant"] must contain only ISO-8859-1 characters allowed in an HTTP header value',
+      );
+
+      expect(mockExporterConstructor).not.toHaveBeenCalled();
+      expect(logger.getLogger()).toBeUndefined();
       await expect(logger.shutdown()).resolves.toBeUndefined();
     });
 
@@ -621,6 +682,20 @@ describe("StandardLogger", () => {
       expect(attributes["service.name"]).toBe("log-service");
       expect(attributes[ATTR_SERVICE_INSTANCE_ID]).toBeUndefined();
       expect(attributes[ATTR_DEPLOYMENT_ENVIRONMENT_NAME]).toBeUndefined();
+      await logger.shutdown();
+    });
+
+    it("trims padded SERVICE_ID and VERSION in the resource", async () => {
+      const logger = makeLogger();
+      await logger.initOTel({
+        SERVICE_ID: " billing ",
+        VERSION: " 2.0.0 ",
+        OPENTELEMETRY_COLLECTOR_HTTP_LOGS: "http://collector/v1/logs",
+      });
+
+      const attributes = lastProviderResource();
+      expect(attributes["service.name"]).toBe("billing");
+      expect(attributes["service.version"]).toBe("2.0.0");
       await logger.shutdown();
     });
 
