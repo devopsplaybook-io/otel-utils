@@ -400,4 +400,351 @@ describe("ModuleLogger", () => {
       expect(emit).toHaveBeenCalledTimes(1);
     });
   });
+
+  describe("structured attributes", () => {
+    it("emits constructor attributes alongside the reserved ones", () => {
+      const attrs = { "request.id": "req-1", tenant: "acme" };
+      loggerWithEmit({ attributes: attrs }).info("hello");
+
+      expect(emit).toHaveBeenCalledWith({
+        severityNumber: SeverityNumber.INFO,
+        severityText: "info",
+        body: "[billing] hello",
+        attributes: {
+          "request.id": "req-1",
+          tenant: "acme",
+          "log.type": "custom",
+          "log.module": "billing",
+        },
+      });
+      expect(attrs).toEqual({ "request.id": "req-1", tenant: "acme" });
+    });
+
+    it("does not mutate caller attribute objects and drops undefined or null entries", () => {
+      const constructorAttrs = {
+        tenant: "acme",
+        missing: undefined,
+        nullable: null as unknown as string,
+      };
+      const perCallAttrs = {
+        "request.id": "req-1",
+        skipped: undefined,
+      };
+      const childAttrs = { attempt: 2 };
+      const logger = loggerWithEmit({ attributes: constructorAttrs });
+
+      logger.info("hello", perCallAttrs);
+      const child = logger.child(childAttrs);
+      child.info("child");
+
+      expect(constructorAttrs).toEqual({
+        tenant: "acme",
+        missing: undefined,
+        nullable: null,
+      });
+      expect(perCallAttrs).toEqual({
+        "request.id": "req-1",
+        skipped: undefined,
+      });
+      expect(childAttrs).toEqual({ attempt: 2 });
+      expect(emit.mock.calls[0][0].attributes).toEqual({
+        tenant: "acme",
+        "request.id": "req-1",
+        "log.type": "custom",
+        "log.module": "billing",
+      });
+      expect(emit.mock.calls[1][0].attributes).toEqual({
+        tenant: "acme",
+        attempt: 2,
+        "log.type": "custom",
+        "log.module": "billing",
+      });
+    });
+
+    it("preserves number, boolean and array attribute values", () => {
+      loggerWithEmit().info("hello", {
+        duration: 12.5,
+        cached: false,
+        tags: ["a", "b"],
+      });
+
+      expect(lastAttributes()).toEqual({
+        duration: 12.5,
+        cached: false,
+        tags: ["a", "b"],
+        "log.type": "custom",
+        "log.module": "billing",
+      });
+    });
+
+    describe("child()", () => {
+      it("inherits parent attributes, lets the child override them and isolates siblings", () => {
+        const parent = loggerWithEmit({
+          attributes: { tenant: "acme", region: "eu" },
+        });
+        const child = parent.child({
+          tenant: "overridden",
+          "request.id": "r1",
+        });
+
+        child.info("child-log");
+        expect(lastAttributes()).toEqual({
+          tenant: "overridden",
+          region: "eu",
+          "request.id": "r1",
+          "log.type": "custom",
+          "log.module": "billing",
+        });
+
+        parent.info("parent-log");
+        expect(lastAttributes()).toEqual({
+          tenant: "acme",
+          region: "eu",
+          "log.type": "custom",
+          "log.module": "billing",
+        });
+      });
+
+      it("merges attributes across multiple child levels", () => {
+        const grandchild = loggerWithEmit({ attributes: { a: 1 } })
+          .child({ b: 2 })
+          .child({ c: 3 });
+
+        grandchild.info("deep");
+
+        expect(lastAttributes()).toEqual({
+          a: 1,
+          b: 2,
+          c: 3,
+          "log.type": "custom",
+          "log.module": "billing",
+        });
+      });
+
+      it("shares the module name and follows dynamic level and console mode", () => {
+        let level: LogLevel = "info";
+        let mode: ConsoleLogMode = "never";
+        const parent = loggerWithEmit(undefined, {
+          logLevel: () => level,
+          consoleMode: () => mode,
+        });
+        const child = parent.child({ tenant: "acme" });
+
+        child.debug("dropped");
+        expect(emit).not.toHaveBeenCalled();
+
+        level = "debug";
+        child.debug("kept");
+        expect(debugSpy).not.toHaveBeenCalled();
+        expect(emit.mock.calls[0][0].attributes.tenant).toBe("acme");
+
+        mode = "always";
+        child.info("mirrored");
+        expect(logSpy).toHaveBeenCalledWith(
+          "[info] [billing] mirrored tenant=acme",
+        );
+      });
+
+      it("keeps an explicit consoleMode override on children", () => {
+        const child = loggerWithEmit(
+          { consoleMode: "always" },
+          { consoleMode: () => "never" },
+        ).child({ tenant: "acme" });
+
+        child.info("forced");
+        expect(logSpy).toHaveBeenCalledWith(
+          "[info] [billing] forced tenant=acme",
+        );
+      });
+
+      it("returns a new logger without changing the parent when called without arguments", () => {
+        const parent = loggerWithEmit({ attributes: { tenant: "acme" } });
+        const copy = parent.child();
+
+        expect(copy).not.toBe(parent);
+        copy.info("copy");
+        expect(lastAttributes().tenant).toBe("acme");
+      });
+    });
+
+    describe("per-call attributes", () => {
+      it("accepts attributes as the second argument for every level", () => {
+        const logger = loggerWithEmit(undefined, { logLevel: () => "trace" });
+        logger.trace("t", { "request.id": "t1" });
+        expect(emit.mock.calls[0][0].attributes["request.id"]).toBe("t1");
+
+        logger.debug("d", { "request.id": "d1" });
+        expect(emit.mock.calls[1][0].attributes["request.id"]).toBe("d1");
+
+        logger.info("i", { "request.id": "i1" });
+        expect(emit.mock.calls[2][0].attributes["request.id"]).toBe("i1");
+
+        logger.warn("w", { "request.id": "w1" });
+        expect(emit.mock.calls[3][0].attributes["request.id"]).toBe("w1");
+      });
+
+      it("accepts both a span and trailing attributes", () => {
+        const span = spanWith("span-1", "trace-1");
+        loggerWithEmit().info("with span", span, {
+          "request.id": "req-1",
+        });
+
+        expect(lastAttributes()).toEqual({
+          "request.id": "req-1",
+          "log.type": "custom",
+          "log.module": "billing",
+          "span.id": "span-1",
+          "trace.id": "trace-1",
+        });
+        expect(logSpy).toHaveBeenCalledWith(
+          "[info] [billing] with span trace.id=trace-1 span.id=span-1 request.id=req-1",
+        );
+      });
+
+      it("merges attributes passed as second and third arguments with the later one winning", () => {
+        loggerWithEmit().info(
+          "hello",
+          { tenant: "first", onlySecond: true },
+          { tenant: "second", "request.id": "r1" },
+        );
+
+        expect(lastAttributes()).toEqual({
+          tenant: "second",
+          onlySecond: true,
+          "request.id": "r1",
+          "log.type": "custom",
+          "log.module": "billing",
+        });
+      });
+
+      it("lets per-call attributes override child and logger attributes", () => {
+        const logger = loggerWithEmit({
+          attributes: { tenant: "base", keep: 1 },
+        });
+        const child = logger.child({ tenant: "child", duration: 5 });
+
+        child.info("hello", { tenant: "call", duration: 9 });
+
+        expect(lastAttributes()).toEqual({
+          tenant: "call",
+          keep: 1,
+          duration: 9,
+          "log.type": "custom",
+          "log.module": "billing",
+        });
+      });
+
+      it("supports the error overload combinations", () => {
+        const logger = loggerWithEmit();
+        const span = spanWith("span-1", "trace-1");
+
+        logger.error("full", new Error("boom"), span, {
+          "request.id": "req-full",
+        });
+        expect(lastAttributes()).toEqual({
+          "request.id": "req-full",
+          "log.type": "custom",
+          "log.module": "billing",
+          "exception.type": "Error",
+          "exception.message": "boom",
+          "exception.stacktrace": expect.any(String),
+          "span.id": "span-1",
+          "trace.id": "trace-1",
+        });
+
+        logger.error("span-shifted", span, { "request.id": "req-span" });
+        expect(lastAttributes()).toEqual({
+          "request.id": "req-span",
+          "log.type": "custom",
+          "log.module": "billing",
+          "span.id": "span-1",
+          "trace.id": "trace-1",
+        });
+
+        logger.error("error-and-attrs", new Error("oops"), {
+          "request.id": "req-err",
+        });
+        const attrs = lastAttributes();
+        expect(attrs["request.id"]).toBe("req-err");
+        expect(attrs["exception.message"]).toBe("oops");
+        expect(attrs).not.toHaveProperty("span.id");
+      });
+
+      it("prevents caller attributes from overriding reserved keys", () => {
+        const logger = loggerWithEmit({
+          attributes: {
+            "log.type": "spoofed",
+            "log.module": "spoofed",
+            "exception.message": "spoofed",
+            "span.id": "spoofed",
+            "trace.id": "spoofed",
+            "request.id": "kept",
+          },
+        });
+
+        logger.error(
+          "failed",
+          new Error("real"),
+          spanWith("span-1", "trace-1"),
+          {
+            "log.type": "spoofed-again",
+            "log.module": "spoofed-again",
+            "exception.type": "Spoofed",
+            "exception.message": "spoofed-again",
+            "span.id": "spoofed-again",
+            "trace.id": "spoofed-again",
+          },
+        );
+
+        expect(lastAttributes()).toEqual({
+          "request.id": "kept",
+          "log.type": "custom",
+          "log.module": "billing",
+          "exception.type": "Error",
+          "exception.message": "real",
+          "exception.stacktrace": expect.any(String),
+          "span.id": "span-1",
+          "trace.id": "trace-1",
+        });
+      });
+
+      it("omits user-supplied reserved keys when no error or span is present", () => {
+        loggerWithEmit().info("hello", {
+          "log.type": "spoofed",
+          "exception.message": "spoofed",
+          "span.id": "spoofed",
+          "request.id": "kept",
+        });
+
+        expect(lastAttributes()).toEqual({
+          "request.id": "kept",
+          "log.type": "custom",
+          "log.module": "billing",
+        });
+      });
+    });
+
+    describe("console formatting", () => {
+      it("appends attributes after error and span suffixes and before the stack", () => {
+        const error = new Error("boom");
+        loggerWithEmit({
+          attributes: { tenant: "acme", duration: 12, cached: true },
+        }).error("failed", error, spanWith("span-1", "trace-1"), {
+          tags: ["a", "b"],
+        });
+
+        expect(errorSpy).toHaveBeenCalledWith(
+          `[error] [billing] failed — Error: boom trace.id=trace-1 span.id=span-1 tenant=acme duration=12 cached=true tags=["a","b"]\n${error.stack}`,
+        );
+      });
+
+      it("keeps the existing line format when no user attributes are present", () => {
+        loggerWithEmit({ attributes: { "log.module": "ignored" } }).info(
+          "plain",
+        );
+
+        expect(logSpy).toHaveBeenCalledWith("[info] [billing] plain");
+      });
+    });
+  });
 });

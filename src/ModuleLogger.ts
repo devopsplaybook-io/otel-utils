@@ -1,10 +1,13 @@
 import { SeverityNumber } from "@opentelemetry/api";
-import type { Span } from "@opentelemetry/api";
+import type { AttributeValue, Attributes, Span } from "@opentelemetry/api";
 import type { ConsoleLogMode, LogLevel } from "./models/ConfigOTelInterface";
 import { StandardLoggerInterface } from "./models/StandardLoggerInterface";
 
+export type LogAttributes = Attributes;
+
 export interface ModuleLoggerOptions {
   consoleMode?: ConsoleLogMode;
+  attributes?: LogAttributes;
 }
 
 const MIN_SEVERITY: Record<LogLevel, SeverityNumber> = {
@@ -15,10 +18,21 @@ const MIN_SEVERITY: Record<LogLevel, SeverityNumber> = {
   error: SeverityNumber.ERROR,
 };
 
+const RESERVED_ATTRIBUTE_KEYS = new Set([
+  "log.type",
+  "log.module",
+  "exception.type",
+  "exception.message",
+  "exception.stacktrace",
+  "span.id",
+  "trace.id",
+]);
+
 export class ModuleLogger {
   private module: string;
   private standardLogger: StandardLoggerInterface;
   private consoleModeOverride?: ConsoleLogMode;
+  private attributes: Attributes;
 
   constructor(
     module: string,
@@ -28,35 +42,109 @@ export class ModuleLogger {
     this.module = module;
     this.standardLogger = standardLogger;
     this.consoleModeOverride = options.consoleMode;
+    this.attributes = normalizeAttributes(options.attributes);
   }
 
-  public trace(message: string, context?: Span): void {
-    this.display("trace", message, SeverityNumber.TRACE, null, context);
+  public child(attributes?: LogAttributes): ModuleLogger {
+    return new ModuleLogger(this.module, this.standardLogger, {
+      consoleMode: this.consoleModeOverride,
+      attributes: mergeAttributes(this.attributes, attributes),
+    });
   }
 
-  public debug(message: string, context?: Span): void {
-    this.display("debug", message, SeverityNumber.DEBUG, null, context);
+  public trace(
+    message: string,
+    contextOrAttributes?: Span | LogAttributes,
+    attributes?: LogAttributes,
+  ): void {
+    const resolved = resolveCallArguments(contextOrAttributes, attributes);
+    this.display(
+      "trace",
+      message,
+      SeverityNumber.TRACE,
+      null,
+      resolved.context,
+      resolved.attributes,
+    );
   }
 
-  public info(message: string, context?: Span): void {
-    this.display("info", message, SeverityNumber.INFO, null, context);
+  public debug(
+    message: string,
+    contextOrAttributes?: Span | LogAttributes,
+    attributes?: LogAttributes,
+  ): void {
+    const resolved = resolveCallArguments(contextOrAttributes, attributes);
+    this.display(
+      "debug",
+      message,
+      SeverityNumber.DEBUG,
+      null,
+      resolved.context,
+      resolved.attributes,
+    );
   }
 
-  public warn(message: string, context?: Span): void {
-    this.display("warn", message, SeverityNumber.WARN, null, context);
+  public info(
+    message: string,
+    contextOrAttributes?: Span | LogAttributes,
+    attributes?: LogAttributes,
+  ): void {
+    const resolved = resolveCallArguments(contextOrAttributes, attributes);
+    this.display(
+      "info",
+      message,
+      SeverityNumber.INFO,
+      null,
+      resolved.context,
+      resolved.attributes,
+    );
   }
 
-  public error(message: string, error?: unknown, context?: Span): void {
-    if (!context && isSpanLike(error)) {
-      context = error;
-      error = undefined;
+  public warn(
+    message: string,
+    contextOrAttributes?: Span | LogAttributes,
+    attributes?: LogAttributes,
+  ): void {
+    const resolved = resolveCallArguments(contextOrAttributes, attributes);
+    this.display(
+      "warn",
+      message,
+      SeverityNumber.WARN,
+      null,
+      resolved.context,
+      resolved.attributes,
+    );
+  }
+
+  public error(
+    message: string,
+    error?: unknown,
+    contextOrAttributes?: Span | LogAttributes,
+    attributes?: LogAttributes,
+  ): void {
+    let spanContext: Span | undefined;
+    let callAttributes: LogAttributes | undefined;
+    if (isSpanLike(contextOrAttributes)) {
+      spanContext = contextOrAttributes;
+    } else {
+      if (contextOrAttributes !== undefined) {
+        callAttributes = contextOrAttributes as LogAttributes;
+      }
+      if (isSpanLike(error)) {
+        spanContext = error;
+        error = undefined;
+      }
+    }
+    if (attributes !== undefined) {
+      callAttributes = mergeAttributes(callAttributes, attributes);
     }
     this.display(
       "error",
       message,
       SeverityNumber.ERROR,
       normalizeError(error),
-      context,
+      spanContext,
+      callAttributes,
     );
   }
 
@@ -66,15 +154,16 @@ export class ModuleLogger {
     severityNumber = SeverityNumber.INFO,
     error?: Error | null,
     context?: Span,
+    callAttributes?: LogAttributes,
   ): void {
     if (severityNumber < MIN_SEVERITY[this.standardLogger.getLogLevel()]) {
       return;
     }
 
-    const attributes: Record<string, string> = {
-      "log.type": "custom",
-      "log.module": this.module,
-    };
+    const userAttributes = mergeAttributes(this.attributes, callAttributes);
+    const attributes: Attributes = { ...userAttributes };
+    attributes["log.type"] = "custom";
+    attributes["log.module"] = this.module;
 
     if (error) {
       attributes["exception.type"] = error.name;
@@ -98,7 +187,7 @@ export class ModuleLogger {
     if (mirrorToConsole) {
       writeToConsole(
         level,
-        this.formatConsoleLine(level, message, error, context),
+        this.formatConsoleLine(level, message, error, context, userAttributes),
       );
     }
     if (!logger) {
@@ -117,6 +206,7 @@ export class ModuleLogger {
     message: string,
     error: Error | null | undefined,
     context?: Span,
+    userAttributes?: LogAttributes,
   ): string {
     let line = `[${level}] [${this.module}] ${message}`;
     if (error) {
@@ -126,11 +216,60 @@ export class ModuleLogger {
       const spanCtx = context.spanContext();
       line += ` trace.id=${spanCtx.traceId} span.id=${spanCtx.spanId}`;
     }
+    if (userAttributes) {
+      for (const [key, value] of Object.entries(userAttributes)) {
+        line += ` ${key}=${formatAttributeValue(value as AttributeValue)}`;
+      }
+    }
     if (error?.stack !== undefined) {
       line += `\n${error.stack}`;
     }
     return line;
   }
+}
+
+function normalizeAttributes(attributes?: LogAttributes): Attributes {
+  const normalized: Attributes = {};
+  if (!attributes) {
+    return normalized;
+  }
+  for (const [key, value] of Object.entries(attributes)) {
+    if (
+      value !== undefined &&
+      value !== null &&
+      !RESERVED_ATTRIBUTE_KEYS.has(key)
+    ) {
+      normalized[key] = value;
+    }
+  }
+  return normalized;
+}
+
+function mergeAttributes(
+  base?: LogAttributes,
+  overrides?: LogAttributes,
+): Attributes {
+  return { ...normalizeAttributes(base), ...normalizeAttributes(overrides) };
+}
+
+function resolveCallArguments(
+  contextOrAttributes?: Span | LogAttributes,
+  attributes?: LogAttributes,
+): { context?: Span; attributes: LogAttributes } {
+  if (isSpanLike(contextOrAttributes)) {
+    return {
+      context: contextOrAttributes,
+      attributes: normalizeAttributes(attributes),
+    };
+  }
+  return {
+    context: undefined,
+    attributes: mergeAttributes(contextOrAttributes, attributes),
+  };
+}
+
+function formatAttributeValue(value: AttributeValue): string {
+  return typeof value === "string" ? value : JSON.stringify(value);
 }
 
 function normalizeError(value: unknown): Error | null {

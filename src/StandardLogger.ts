@@ -20,7 +20,7 @@ import {
   normalizePositiveInteger,
   validateServiceIdentity,
 } from "./utils/configValidation";
-import { ModuleLogger } from "./ModuleLogger";
+import { ModuleLogger, type LogAttributes } from "./ModuleLogger";
 import { buildCollectorExporterOptions } from "./utils/exporterConfig";
 import { configureDiagnostics } from "./utils/diagnostics";
 
@@ -65,8 +65,11 @@ export class StandardLogger implements StandardLoggerInterface {
     return this.logLevel;
   }
 
-  public createModuleLogger(moduleName: string): ModuleLogger {
-    return new ModuleLogger(moduleName, this);
+  public createModuleLogger(
+    moduleName: string,
+    attributes?: LogAttributes,
+  ): ModuleLogger {
+    return new ModuleLogger(moduleName, this, { attributes });
   }
 
   private enqueue(operation: () => Promise<void>): Promise<void> {

@@ -1257,4 +1257,18 @@ describe("StandardLogger", () => {
       await logger.shutdown();
     });
   });
+
+  describe("structured attributes", () => {
+    it("creates a module logger with attributes and stays backward compatible", async () => {
+      const logger = makeLogger();
+      await logger.initOTel(collectorConfig("http://collector/v1/logs"));
+
+      logger.createModuleLogger("billing", { tenant: "acme" }).info("hello");
+      logger.createModuleLogger("billing").info("plain");
+
+      expect(logSpy).toHaveBeenCalledWith("[info] [billing] hello tenant=acme");
+      expect(logSpy).toHaveBeenCalledWith("[info] [billing] plain");
+      await logger.shutdown();
+    });
+  });
 });
