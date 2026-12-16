@@ -742,6 +742,72 @@ describe("StandardLogger", () => {
       await logger.shutdown();
     });
 
+    it("shuts down the new provider when releasing the previous one fails", async () => {
+      const logger = makeLogger();
+      await logger.initOTel(collectorConfig("http://collector-1/v1/logs"));
+      const firstProvider = logs.getLoggerProvider() as LoggerProvider;
+      const firstShutdown = jest
+        .spyOn(firstProvider, "shutdown")
+        .mockRejectedValueOnce(new Error("previous shutdown failed"));
+
+      try {
+        await expect(
+          logger.initOTel(collectorConfig("http://collector-2/v1/logs")),
+        ).rejects.toThrow("previous shutdown failed");
+      } finally {
+        firstShutdown.mockRestore();
+      }
+
+      expect(logger.getLogger()).toBeUndefined();
+      expect(logs.getLoggerProvider()).not.toBeInstanceOf(LoggerProvider);
+      expect(exporterAt(1).shutdown).toHaveBeenCalledTimes(1);
+
+      await expect(logger.shutdown()).resolves.toBeUndefined();
+      expect(exporterAt(1).shutdown).toHaveBeenCalledTimes(1);
+
+      await logger.initOTel(collectorConfig("http://collector-3/v1/logs"));
+      expect(logger.getLogger()).toBeDefined();
+      expect(logs.getLoggerProvider()).toBeInstanceOf(LoggerProvider);
+      logs.getLogger("external").emit({
+        body: "after-commit-failure",
+        severityNumber: SeverityNumber.INFO,
+      });
+      await logger.shutdown();
+
+      expect(exportedBodies(exporterAt(2))).toContain("after-commit-failure");
+    });
+
+    it("clears global state and allows re-registration when provider shutdown fails", async () => {
+      const logger = makeLogger();
+      await logger.initOTel(collectorConfig("http://collector-1/v1/logs"));
+      const firstProvider = logs.getLoggerProvider() as LoggerProvider;
+      const firstShutdown = jest
+        .spyOn(firstProvider, "shutdown")
+        .mockRejectedValueOnce(new Error("logger shutdown failed"));
+      try {
+        await expect(logger.shutdown()).rejects.toThrow(
+          "logger shutdown failed",
+        );
+      } finally {
+        firstShutdown.mockRestore();
+      }
+
+      expect(logger.getLogger()).toBeUndefined();
+      expect(logs.getLoggerProvider()).not.toBeInstanceOf(LoggerProvider);
+
+      const second = makeLogger();
+      await second.initOTel(collectorConfig("http://collector-2/v1/logs"));
+      expect(logs.getLoggerProvider()).toBeInstanceOf(LoggerProvider);
+      expect(warnSpy).not.toHaveBeenCalled();
+      logs.getLogger("external").emit({
+        body: "after-failed-shutdown",
+        severityNumber: SeverityNumber.INFO,
+      });
+      await second.shutdown();
+
+      expect(exportedBodies(exporterAt(1))).toContain("after-failed-shutdown");
+    });
+
     it("shuts the provider of an init queued behind a slow shutdown", async () => {
       const logger = makeLogger();
       await logger.initOTel(collectorConfig("http://collector-1/v1/logs"));
@@ -787,6 +853,139 @@ describe("StandardLogger", () => {
 
       await expect(logger.forceFlush()).resolves.toBeUndefined();
       expect(mockExporterConstructor).not.toHaveBeenCalled();
+    });
+
+    it("waits for shutdown and never touches the provider when called right after shutdown", async () => {
+      const logger = makeLogger();
+      await logger.initOTel(collectorConfig("http://collector/v1/logs"));
+      const exporter = exporterAt(0);
+      const providerFlush = jest
+        .spyOn(LoggerProvider.prototype, "forceFlush")
+        .mockRejectedValue(new Error("provider is shut down"));
+      try {
+        const shutdownPromise = logger.shutdown();
+        const flushPromise = logger.forceFlush();
+
+        await expect(flushPromise).resolves.toBeUndefined();
+        await shutdownPromise;
+
+        expect(providerFlush).not.toHaveBeenCalled();
+        expect(exporter.shutdown).toHaveBeenCalledTimes(1);
+      } finally {
+        providerFlush.mockRestore();
+      }
+    });
+
+    it("stays pending during a blocked shutdown and resolves as a no-op afterwards", async () => {
+      const logger = makeLogger();
+      await logger.initOTel(collectorConfig("http://collector/v1/logs"));
+      const gate = deferred();
+      exporterAt(0).shutdown.mockImplementation(() => gate.promise);
+      const providerFlush = jest
+        .spyOn(LoggerProvider.prototype, "forceFlush")
+        .mockRejectedValue(new Error("provider is shut down"));
+      try {
+        const shutdownPromise = logger.shutdown();
+        const flushPromise = logger.forceFlush();
+        const settled = jest.fn();
+        void flushPromise.then(settled);
+
+        await new Promise((resolve) => setImmediate(resolve));
+        expect(settled).not.toHaveBeenCalled();
+
+        gate.resolve();
+        await expect(flushPromise).resolves.toBeUndefined();
+        await shutdownPromise;
+
+        expect(settled).toHaveBeenCalledTimes(1);
+        expect(providerFlush).not.toHaveBeenCalled();
+      } finally {
+        providerFlush.mockRestore();
+      }
+    });
+
+    it("waits for a pending re-initialisation and flushes the new provider", async () => {
+      const logger = makeLogger();
+      await logger.initOTel(collectorConfig("http://collector-1/v1/logs"));
+      const oldProvider = logs.getLoggerProvider();
+      const gate = deferred();
+      exporterAt(0).shutdown.mockImplementation(() => gate.promise);
+      const providerFlush = jest.spyOn(LoggerProvider.prototype, "forceFlush");
+
+      const reinitPromise = logger.initOTel(
+        collectorConfig("http://collector-2/v1/logs"),
+      );
+      const flushPromise = logger.forceFlush();
+      const settled = jest.fn();
+      void flushPromise.then(settled);
+      try {
+        await new Promise((resolve) => setImmediate(resolve));
+        expect(settled).not.toHaveBeenCalled();
+        expect(providerFlush).not.toHaveBeenCalled();
+        expect(logger.getLogger()).toBeUndefined();
+
+        gate.resolve();
+        await reinitPromise;
+        await expect(flushPromise).resolves.toBeUndefined();
+
+        expect(settled).toHaveBeenCalledTimes(1);
+        expect(providerFlush).toHaveBeenCalledTimes(1);
+        expect(providerFlush.mock.instances[0]).toBe(logs.getLoggerProvider());
+        expect(logs.getLoggerProvider()).not.toBe(oldProvider);
+        expect(logs.getLoggerProvider()).toBeInstanceOf(LoggerProvider);
+        expect(logger.getLogger()).toBeDefined();
+      } finally {
+        providerFlush.mockRestore();
+        gate.resolve();
+        await logger.shutdown();
+      }
+    });
+
+    it("clears the new provider when committing it fails after assignment", async () => {
+      const logger = makeLogger();
+      const getLoggerSpy = jest
+        .spyOn(LoggerProvider.prototype, "getLogger")
+        .mockImplementationOnce(() => {
+          throw new Error("getLogger failed");
+        });
+      try {
+        await expect(
+          logger.initOTel(collectorConfig("http://collector/v1/logs")),
+        ).rejects.toThrow("getLogger failed");
+      } finally {
+        getLoggerSpy.mockRestore();
+      }
+
+      expect(logger.getLogger()).toBeUndefined();
+      expect(logs.getLoggerProvider()).not.toBeInstanceOf(LoggerProvider);
+      expect(exporterAt(0).shutdown).toHaveBeenCalledTimes(1);
+      await expect(logger.shutdown()).resolves.toBeUndefined();
+    });
+
+    it("does not change global registration while forceFlush is pending", async () => {
+      const logger = makeLogger();
+      await logger.initOTel(collectorConfig("http://collector/v1/logs"));
+      const provider = logs.getLoggerProvider();
+      const gate = deferred();
+      const providerFlush = jest
+        .spyOn(LoggerProvider.prototype, "forceFlush")
+        .mockImplementation(() => gate.promise);
+      try {
+        const flushPromise = logger.forceFlush();
+        await new Promise((resolve) => setImmediate(resolve));
+        expect(providerFlush).toHaveBeenCalledTimes(1);
+        expect(logs.getLoggerProvider()).toBe(provider);
+        expect(logger.getLogger()).toBeDefined();
+
+        gate.resolve();
+        await flushPromise;
+        expect(logs.getLoggerProvider()).toBe(provider);
+        expect(logger.getLogger()).toBeDefined();
+      } finally {
+        gate.resolve();
+        providerFlush.mockRestore();
+        await logger.shutdown();
+      }
     });
 
     it("resolves as a no-op after shutdown without touching the exporter", async () => {

@@ -615,6 +615,61 @@ describe("StandardTracer", () => {
       expect(warnSpy).toHaveBeenCalledTimes(1);
     });
 
+    it("cleans up global registration and allows re-registration when shutdown rejects", async () => {
+      const first = new StandardTracer(tracerConfig("svc-1"));
+      const firstProvider = registeredTracerProvider();
+      const shutdownSpy = jest
+        .spyOn(TracerProvider.prototype, "shutdown")
+        .mockRejectedValueOnce(new Error("tracer shutdown failed"));
+      try {
+        await expect(first.shutdown()).rejects.toThrow(
+          "tracer shutdown failed",
+        );
+      } finally {
+        shutdownSpy.mockRestore();
+      }
+
+      expect(registeredTracerProvider()).not.toBe(firstProvider);
+      expect(registeredTracerProvider()).not.toBeInstanceOf(TracerProvider);
+
+      const second = makeTracer(
+        tracerConfig("svc-2", "http://collector-2/v1/traces"),
+      );
+      expect(registeredTracerProvider()).toBeInstanceOf(TracerProvider);
+      expect(warnSpy).not.toHaveBeenCalled();
+      trace.getTracer("global").startSpan("after-failed-shutdown").end();
+      await second.shutdown();
+
+      expect(spanNames(exporterAt(0))).toContain("after-failed-shutdown");
+    });
+
+    it("resolves the registered provider when it has no getDelegate method", async () => {
+      const first = makeTracer(
+        tracerConfig("svc-1", "http://collector-1/v1/traces"),
+      );
+      const actualProvider = registeredTracerProvider();
+      const getProviderSpy = jest
+        .spyOn(trace, "getTracerProvider")
+        .mockReturnValue(actualProvider as never);
+      try {
+        const second = makeTracer(
+          tracerConfig("svc-2", "http://collector-2/v1/traces"),
+        );
+        expect(getProviderSpy).toHaveBeenCalled();
+        expect(warnSpy).toHaveBeenCalledWith(
+          expect.stringContaining(
+            "A global tracer provider is already registered",
+          ),
+        );
+        await second.shutdown();
+        await first.shutdown();
+      } finally {
+        getProviderSpy.mockRestore();
+      }
+
+      expect(registeredTracerProvider()).not.toBeInstanceOf(TracerProvider);
+    });
+
     it("shuts down idempotently", async () => {
       const tracer = makeTracer(
         tracerConfig("svc-1", "http://collector-1/v1/traces"),

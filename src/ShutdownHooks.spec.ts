@@ -196,6 +196,40 @@ describe("registerShutdownHooks", () => {
     }
   });
 
+  it("ignores a late timeout callback invoked after the shutdown already settled", async () => {
+    const exitSpy = jest
+      .spyOn(process, "exit")
+      .mockImplementation((() => undefined) as never);
+    const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
+    const provider = { shutdown: jest.fn().mockResolvedValue(undefined) };
+    const setTimeoutSpy = jest.spyOn(global, "setTimeout");
+    const sigtermListeners = process.listenerCount("SIGTERM");
+
+    const cleanup = registerShutdownHooks([provider], {
+      timeoutMillis: 10_000,
+      exit: false,
+    });
+    try {
+      process.emit("SIGTERM");
+      await flushMicrotasks();
+      expect(provider.shutdown).toHaveBeenCalledTimes(1);
+      expect(process.listenerCount("SIGTERM")).toBe(sigtermListeners);
+
+      const timeoutCallback = setTimeoutSpy.mock.calls[0]?.[0] as
+        (() => void) | undefined;
+      expect(timeoutCallback).toBeDefined();
+      timeoutCallback?.();
+
+      expect(warnSpy).not.toHaveBeenCalled();
+      expect(exitSpy).not.toHaveBeenCalled();
+    } finally {
+      cleanup();
+      setTimeoutSpy.mockRestore();
+      exitSpy.mockRestore();
+      warnSpy.mockRestore();
+    }
+  });
+
   it("ignores a provider that settles after the timeout already resolved the shutdown", async () => {
     jest.useFakeTimers();
     const exitSpy = jest

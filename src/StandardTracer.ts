@@ -40,7 +40,7 @@ import { buildCollectorExporterOptions } from "./utils/exporterConfig";
 import { configureDiagnostics } from "./utils/diagnostics";
 
 let globalTracerProvider: TracerProvider | undefined;
-let ownsContextManager = false;
+let managedContextManager: AsyncLocalStorageContextManager | undefined;
 let contextManagerWarningEmitted = false;
 const CONTEXT_MANAGER_PROBE_KEY = createContextKey(
   "otel-utils.context-manager-probe",
@@ -251,17 +251,20 @@ export class StandardTracer {
   }
 
   private async doShutdown(): Promise<void> {
-    await this.traceProvider.shutdown();
-    if (
-      this.ownsGlobalProvider &&
-      getRegisteredTracerProvider() === this.traceProvider
-    ) {
-      trace.disable();
+    try {
+      await this.traceProvider.shutdown();
+    } finally {
+      if (
+        this.ownsGlobalProvider &&
+        getRegisteredTracerProvider() === this.traceProvider
+      ) {
+        trace.disable();
+      }
+      if (globalTracerProvider === this.traceProvider) {
+        globalTracerProvider = undefined;
+      }
+      this.ownsGlobalProvider = false;
     }
-    if (globalTracerProvider === this.traceProvider) {
-      globalTracerProvider = undefined;
-    }
-    this.ownsGlobalProvider = false;
   }
 }
 
@@ -287,6 +290,16 @@ function warnContextManagerAlreadyRegistered(): void {
   );
 }
 
+function isManagedContextManagerActive(): boolean {
+  if (!managedContextManager) {
+    return false;
+  }
+  return managedContextManager.with(
+    ROOT_CONTEXT.setValue(CONTEXT_MANAGER_PROBE_KEY, true),
+    () => context.active().getValue(CONTEXT_MANAGER_PROBE_KEY) === true,
+  );
+}
+
 /**
  * Installs the `AsyncLocalStorage` context manager unless a global manager is
  * already registered. The guard is derived from the live global state (not a
@@ -296,8 +309,9 @@ function warnContextManagerAlreadyRegistered(): void {
  */
 function initializeContextManager(): void {
   if (isGlobalContextManagerInstalled()) {
-    // Keep ours, or a manager registered by someone else (warn once).
-    if (!ownsContextManager) {
+    // Keep our own manager silently; warn once for an externally registered
+    // manager, including one that took over after our manager was disabled.
+    if (!isManagedContextManagerActive()) {
       warnContextManagerAlreadyRegistered();
     }
     return;
@@ -305,10 +319,10 @@ function initializeContextManager(): void {
   const contextManager = new AsyncLocalStorageContextManager();
   if (context.setGlobalContextManager(contextManager)) {
     contextManager.enable();
-    ownsContextManager = true;
+    managedContextManager = contextManager;
     return;
   }
   // Lost a race with another registration between the probe and the set.
-  ownsContextManager = false;
+  managedContextManager = undefined;
   warnContextManagerAlreadyRegistered();
 }
