@@ -85,6 +85,43 @@ describe("StandardTracer context manager", () => {
     expect(contextManagerWarnings()).toHaveLength(0);
   });
 
+  it("warns once when an external manager takes over after our manager was disabled", () => {
+    const { StandardTracer } = loadTracerModule();
+    track(new StandardTracer(tracerConfig("svc-1")));
+    expect(contextIsActive()).toBe(true);
+
+    context.disable();
+    const external = new AsyncLocalStorageContextManager();
+    external.enable();
+    expect(context.setGlobalContextManager(external)).toBe(true);
+
+    track(new StandardTracer(tracerConfig("svc-2")));
+    expect(contextIsActive()).toBe(true);
+    expect(contextManagerWarnings()).toHaveLength(1);
+
+    track(new StandardTracer(tracerConfig("svc-3")));
+    expect(contextManagerWarnings()).toHaveLength(1);
+    external.disable();
+  });
+
+  it("warns and leaves context inactive when the global registration is lost to a race", () => {
+    const { StandardTracer } = loadTracerModule();
+    const freshContext = (
+      require("@opentelemetry/api") as typeof import("@opentelemetry/api")
+    ).context;
+    const setSpy = jest
+      .spyOn(freshContext, "setGlobalContextManager")
+      .mockReturnValue(false);
+    try {
+      track(new StandardTracer(tracerConfig("svc-1")));
+
+      expect(contextManagerWarnings()).toHaveLength(1);
+      expect(contextIsActive()).toBe(false);
+    } finally {
+      setSpy.mockRestore();
+    }
+  });
+
   it("re-registers after a NodeSDK-style shutdown disabled an external manager", async () => {
     const { StandardTracer } = loadTracerModule();
     const external = new AsyncLocalStorageContextManager();

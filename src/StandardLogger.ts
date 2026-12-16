@@ -34,8 +34,6 @@ const ALREADY_REGISTERED_WARNING =
 export class StandardLogger implements StandardLoggerInterface {
   private logger?: OTelLogger;
   private loggerProvider?: LoggerProvider;
-  private serviceVersion?: string;
-  private serviceName?: string;
   private ownsGlobalProvider = false;
   private operationQueue: Promise<void> = Promise.resolve();
   private consoleMode: ConsoleLogMode = "always";
@@ -50,7 +48,9 @@ export class StandardLogger implements StandardLoggerInterface {
   }
 
   public forceFlush(): Promise<void> {
-    return this.loggerProvider?.forceFlush() ?? Promise.resolve();
+    return this.operationQueue.then(
+      () => this.loggerProvider?.forceFlush() ?? Promise.resolve(),
+    );
   }
 
   public getLogger(): OTelLogger | undefined {
@@ -133,20 +133,29 @@ export class StandardLogger implements StandardLoggerInterface {
     }
 
     // Commit point: the new configuration has been fully validated.
-    if (this.loggerProvider) {
-      await this.releaseProvider();
+    try {
+      if (this.loggerProvider) {
+        await this.releaseProvider();
+      }
+      configureDiagnostics(config);
+      this.consoleMode = consoleMode;
+      this.logLevel = logLevel;
+      if (!nextProvider) {
+        return;
+      }
+      this.loggerProvider = nextProvider;
+      this.logger = nextProvider.getLogger(`${serviceName}:${serviceVersion}`);
+      this.registerGlobalProvider();
+    } catch (error) {
+      if (nextProvider) {
+        if (this.loggerProvider === nextProvider) {
+          this.loggerProvider = undefined;
+          this.logger = undefined;
+        }
+        await nextProvider.shutdown().catch(() => undefined);
+      }
+      throw error;
     }
-    configureDiagnostics(config);
-    this.consoleMode = consoleMode;
-    this.logLevel = logLevel;
-    this.serviceName = serviceName;
-    this.serviceVersion = serviceVersion;
-    if (!nextProvider) {
-      return;
-    }
-    this.loggerProvider = nextProvider;
-    this.logger = nextProvider.getLogger(`${serviceName}:${serviceVersion}`);
-    this.registerGlobalProvider();
   }
 
   private registerGlobalProvider(): void {
@@ -178,12 +187,15 @@ export class StandardLogger implements StandardLoggerInterface {
     if (!provider) {
       return;
     }
-    await provider.shutdown();
-    if (ownedGlobalProvider && logs.getLoggerProvider() === provider) {
-      logs.disable();
-    }
-    if (globalLoggerProvider === provider) {
-      globalLoggerProvider = undefined;
+    try {
+      await provider.shutdown();
+    } finally {
+      if (ownedGlobalProvider && logs.getLoggerProvider() === provider) {
+        logs.disable();
+      }
+      if (globalLoggerProvider === provider) {
+        globalLoggerProvider = undefined;
+      }
     }
   }
 }

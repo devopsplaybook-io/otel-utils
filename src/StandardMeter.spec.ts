@@ -394,6 +394,32 @@ describe("StandardMeter", () => {
     );
   });
 
+  it("clears global state and allows re-registration when provider shutdown rejects", async () => {
+    const first = new StandardMeter(
+      meterConfig("metric-a", "http://collector-1/v1/metrics"),
+    );
+    const exporterShutdown = jest
+      .spyOn(exporterAt(0), "shutdown")
+      .mockRejectedValueOnce(new Error("meter shutdown failed"));
+    try {
+      await expect(first.shutdown()).rejects.toThrow("meter shutdown failed");
+    } finally {
+      exporterShutdown.mockRestore();
+    }
+
+    expect(metrics.getMeterProvider()).not.toBeInstanceOf(MeterProvider);
+
+    const second = makeMeter(
+      meterConfig("metric-b", "http://collector-2/v1/metrics"),
+    );
+    expect(metrics.getMeterProvider()).toBeInstanceOf(MeterProvider);
+    expect(warnSpy).not.toHaveBeenCalled();
+    metrics.getMeter("global").createCounter("after-recovery").add(1);
+    await second.shutdown();
+
+    expect(metricNames(exporterAt(1))).toContain("after-recovery");
+  });
+
   it("owner shutdown releases the global provider so a new meter can register", async () => {
     const first = makeMeter(
       meterConfig("metric-a", "http://collector-1/v1/metrics"),

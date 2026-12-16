@@ -234,16 +234,19 @@ export class StandardMeter {
   }
 
   private async doShutdown(): Promise<void> {
-    await this.meterProvider.shutdown();
-    if (
-      this.ownsGlobalProvider &&
-      metrics.getMeterProvider() === this.meterProvider
-    ) {
-      metrics.disable();
+    try {
+      await this.meterProvider.shutdown();
+    } finally {
+      if (
+        this.ownsGlobalProvider &&
+        metrics.getMeterProvider() === this.meterProvider
+      ) {
+        metrics.disable();
+      }
+      if (globalMeterProvider === this.meterProvider) {
+        globalMeterProvider = undefined;
+      }
+      this.ownsGlobalProvider = false;
     }
-    if (globalMeterProvider === this.meterProvider) {
-      globalMeterProvider = undefined;
-    }
-    this.ownsGlobalProvider = false;
   }
 }
