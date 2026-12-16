@@ -187,6 +187,66 @@ describe("StandardTracer", () => {
     );
   });
 
+  describe("test-mode export guard", () => {
+    let originalNodeEnv: string | undefined;
+
+    beforeEach(() => {
+      originalNodeEnv = process.env.NODE_ENV;
+    });
+
+    afterEach(() => {
+      if (originalNodeEnv === undefined) {
+        delete process.env.NODE_ENV;
+      } else {
+        process.env.NODE_ENV = originalNodeEnv;
+      }
+    });
+
+    it("suppresses the exporter and processor in test mode without opt-in", async () => {
+      process.env.NODE_ENV = "test";
+      delete process.env.OPENTELEMETRY_TEST_EXPORT;
+
+      const tracer = makeTracer(
+        tracerConfig("test-service", "http://collector/v1/traces"),
+      );
+
+      expect(mockExporterConstructor).not.toHaveBeenCalled();
+      expect(batchProcessorOptions()).toHaveLength(0);
+      expect(tracerProviderOptions()[0]).toEqual(
+        expect.objectContaining({ spanProcessors: [] }),
+      );
+
+      const span = tracer.startSpan("local-span");
+      expect(span.name).toBe("local-span");
+      span.end();
+      await expect(tracer.forceFlush()).resolves.toBeUndefined();
+      await expect(tracer.shutdown()).resolves.toBeUndefined();
+    });
+
+    it("exports in test mode when OPENTELEMETRY_TEST_EXPORT is true", async () => {
+      process.env.NODE_ENV = "test";
+      process.env.OPENTELEMETRY_TEST_EXPORT = "true";
+
+      makeTracer(tracerConfig("test-service", "http://collector/v1/traces"));
+
+      expect(mockExporterConstructor).toHaveBeenCalledTimes(1);
+      expect(batchProcessorOptions()).toHaveLength(1);
+    });
+
+    it.each(["production", "development"])(
+      "exports in %s without opt-in",
+      async (nodeEnv) => {
+        process.env.NODE_ENV = nodeEnv;
+        delete process.env.OPENTELEMETRY_TEST_EXPORT;
+
+        makeTracer(tracerConfig("test-service", "http://collector/v1/traces"));
+
+        expect(mockExporterConstructor).toHaveBeenCalledTimes(1);
+        expect(batchProcessorOptions()).toHaveLength(1);
+      },
+    );
+  });
+
   describe("startSpan", () => {
     it("sanitizes span names", () => {
       const tracer = makeTracer(tracerConfig("test-service"));

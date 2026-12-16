@@ -23,6 +23,7 @@ import {
 import { ModuleLogger, type LogAttributes } from "./ModuleLogger";
 import { buildCollectorExporterOptions } from "./utils/exporterConfig";
 import { configureDiagnostics } from "./utils/diagnostics";
+import { isOTelTestExportSuppressed } from "./utils/testMode";
 
 import type { StandardLoggerInterface } from "./models/StandardLoggerInterface";
 
@@ -96,13 +97,14 @@ export class StandardLogger implements StandardLoggerInterface {
       config.OPENTELEMETRY_CONSOLE_LOG_MODE,
     );
     const logLevel = normalizeLogLevel(config.OPENTELEMETRY_LOG_LEVEL);
-    const exporterOptions = config.OPENTELEMETRY_COLLECTOR_HTTP_LOGS
-      ? buildCollectorExporterOptions(
-          config.OPENTELEMETRY_COLLECTOR_HTTP_LOGS,
-          config,
-          "OPENTELEMETRY_COLLECTOR_HTTP_LOGS",
-        )
-      : undefined;
+    const exporterOptions =
+      config.OPENTELEMETRY_COLLECTOR_HTTP_LOGS && !isOTelTestExportSuppressed()
+        ? buildCollectorExporterOptions(
+            config.OPENTELEMETRY_COLLECTOR_HTTP_LOGS,
+            config,
+            "OPENTELEMETRY_COLLECTOR_HTTP_LOGS",
+          )
+        : undefined;
 
     let nextProvider: LoggerProvider | undefined;
     if (exporterOptions) {

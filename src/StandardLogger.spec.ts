@@ -163,6 +163,65 @@ describe("StandardLogger", () => {
     debugSpy.mockRestore();
   });
 
+  describe("test-mode export guard", () => {
+    let originalNodeEnv: string | undefined;
+
+    beforeEach(() => {
+      originalNodeEnv = process.env.NODE_ENV;
+    });
+
+    afterEach(() => {
+      if (originalNodeEnv === undefined) {
+        delete process.env.NODE_ENV;
+      } else {
+        process.env.NODE_ENV = originalNodeEnv;
+      }
+    });
+
+    it("suppresses the exporter, processor and logger provider in test mode without opt-in", async () => {
+      process.env.NODE_ENV = "test";
+      delete process.env.OPENTELEMETRY_TEST_EXPORT;
+
+      const logger = makeLogger();
+      await logger.initOTel(collectorConfig("http://collector/v1/logs"));
+
+      expect(mockExporterConstructor).not.toHaveBeenCalled();
+      expect(batchProcessorOptions()).toHaveLength(0);
+      expect(loggerProviderOptions()).toHaveLength(0);
+      expect(logger.getLogger()).toBeUndefined();
+      logger.createModuleLogger("billing").info("local-log");
+      expect(logSpy).toHaveBeenCalledWith("[info] [billing] local-log");
+      await expect(logger.forceFlush()).resolves.toBeUndefined();
+      await expect(logger.shutdown()).resolves.toBeUndefined();
+    });
+
+    it("exports in test mode when OPENTELEMETRY_TEST_EXPORT is true", async () => {
+      process.env.NODE_ENV = "test";
+      process.env.OPENTELEMETRY_TEST_EXPORT = "true";
+
+      const logger = makeLogger();
+      await logger.initOTel(collectorConfig("http://collector/v1/logs"));
+
+      expect(mockExporterConstructor).toHaveBeenCalledTimes(1);
+      expect(batchProcessorOptions()).toHaveLength(1);
+      expect(logger.getLogger()).toBeDefined();
+    });
+
+    it.each(["production", "development"])(
+      "exports in %s without opt-in",
+      async (nodeEnv) => {
+        process.env.NODE_ENV = nodeEnv;
+        delete process.env.OPENTELEMETRY_TEST_EXPORT;
+
+        const logger = makeLogger();
+        await logger.initOTel(collectorConfig("http://collector/v1/logs"));
+
+        expect(mockExporterConstructor).toHaveBeenCalledTimes(1);
+        expect(batchProcessorOptions()).toHaveLength(1);
+      },
+    );
+  });
+
   it("builds the log exporter with the collector URL and no auth header", async () => {
     const logger = makeLogger();
     await logger.initOTel(collectorConfig("http://collector:4318/v1/logs"));

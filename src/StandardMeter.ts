@@ -28,6 +28,7 @@ import {
 } from "./utils/configValidation";
 import { buildCollectorExporterOptions } from "./utils/exporterConfig";
 import { configureDiagnostics } from "./utils/diagnostics";
+import { isOTelTestExportSuppressed } from "./utils/testMode";
 
 let globalMeterProvider: MeterProvider | undefined;
 
@@ -71,7 +72,10 @@ export class StandardMeter {
     this.serviceName = serviceName;
     this.serviceVersion = serviceVersion;
     let hasCollector = false;
-    if (config.OPENTELEMETRY_COLLECTOR_HTTP_METRICS) {
+    if (
+      config.OPENTELEMETRY_COLLECTOR_HTTP_METRICS &&
+      !isOTelTestExportSuppressed()
+    ) {
       hasCollector = true;
       const metricExporter = new OTLPMetricExporter({
         ...buildCollectorExporterOptions(

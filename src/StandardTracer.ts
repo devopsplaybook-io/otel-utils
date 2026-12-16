@@ -39,6 +39,7 @@ import {
 } from "./utils/createResource";
 import { buildCollectorExporterOptions } from "./utils/exporterConfig";
 import { configureDiagnostics } from "./utils/diagnostics";
+import { isOTelTestExportSuppressed } from "./utils/testMode";
 
 let globalTracerProvider: TracerProvider | undefined;
 let managedContextManager: AsyncLocalStorageContextManager | undefined;
@@ -122,7 +123,10 @@ export class StandardTracer {
     this.serviceVersion = serviceVersion;
     const spanProcessors = [];
 
-    if (config.OPENTELEMETRY_COLLECTOR_HTTP_TRACES) {
+    if (
+      config.OPENTELEMETRY_COLLECTOR_HTTP_TRACES &&
+      !isOTelTestExportSuppressed()
+    ) {
       const exporter = new OTLPTraceExporter(
         buildCollectorExporterOptions(
           config.OPENTELEMETRY_COLLECTOR_HTTP_TRACES,
