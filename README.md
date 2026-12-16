@@ -509,7 +509,7 @@ All three signals share the same service identity (name + version), the optional
 - `@opentelemetry/core` — W3C trace context propagation
 - `@opentelemetry/resources` / `@opentelemetry/semantic-conventions` — Resource attributes
 
-Runtime dependencies are clean: `npm audit --omit=dev` reports no vulnerabilities. The full `npm audit` still reports moderate, dev-only advisories in the Jest/Babel toolchain (`glob`, `minimatch`, `test-exclude`, `babel-jest`/`babel-plugin-istanbul` and Jest packages); they are tracked by the regular dependency-update task, not addressed here.
+Runtime dependencies are clean: `npm audit --omit=dev` reports no vulnerabilities. The full `npm audit` reports no critical or high advisories: the dev-only `cross-spawn` advisory chain was cleared by refreshing the lockfile to `cross-spawn@7.1.2`. It still reports 18 moderate, dev-only advisories in the Jest/Babel toolchain (`glob`, `minimatch`, `test-exclude`, `babel-jest`/`babel-plugin-istanbul` and Jest packages such as `@jest/*`, `jest`, `jest-cli`); the available fix (`jest@30.4.2`) is flagged semver-major by npm, so they are tracked by the regular dependency-update task and not addressed here.
 
 ## Build
 
