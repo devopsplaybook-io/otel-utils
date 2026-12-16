@@ -1,13 +1,15 @@
 import {
+  context,
   createTraceState,
   diag,
   DiagLogLevel,
+  propagation,
   SpanKind,
   TraceFlags,
   trace,
 } from "@opentelemetry/api";
 import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-http";
-import { TracerProvider } from "@opentelemetry/sdk-trace";
+import { TracerProvider, type Span } from "@opentelemetry/sdk-trace";
 import {
   ATTR_DEPLOYMENT_ENVIRONMENT_NAME,
   ATTR_HTTP_REQUEST_METHOD,
@@ -257,6 +259,239 @@ describe("StandardTracer", () => {
       expect(child.attributes[ATTR_HTTP_REQUEST_METHOD]).toBeUndefined();
       expect(child.attributes[ATTR_HTTP_ROUTE]).toBeUndefined();
       child.end();
+    });
+  });
+
+  describe("withSpan", () => {
+    function trackSpanEnds(tracer: StandardTracer): jest.SpyInstance[] {
+      const endSpies: jest.SpyInstance[] = [];
+      const originalStartSpan = tracer.startSpan.bind(tracer);
+      jest
+        .spyOn(tracer, "startSpan")
+        .mockImplementation((name, parent, options) => {
+          const span = originalStartSpan(name, parent, options);
+          endSpies.push(jest.spyOn(span, "end"));
+          return span;
+        });
+      return endSpies;
+    }
+
+    it("runs a sync callback with the span active, returns its value and ends once", () => {
+      const tracer = makeTracer(tracerConfig("test-service"));
+      const endSpies = trackSpanEnds(tracer);
+      let activeSpan: Span | undefined;
+
+      const result = tracer.withSpan("sync-operation", (span) => {
+        activeSpan = trace.getSpan(context.active()) as Span | undefined;
+        span.setAttribute("custom.attr", "value");
+        return 42;
+      });
+
+      expect(result).toBe(42);
+      expect(activeSpan).toBeDefined();
+      expect(activeSpan?.attributes["custom.attr"]).toBe("value");
+      expect(endSpies[0]).toHaveBeenCalledTimes(1);
+      expect(trace.getSpan(context.active())).toBeUndefined();
+    });
+
+    it("sanitizes the span name and keeps the default synthetic attributes without options", () => {
+      const tracer = makeTracer(tracerConfig("test-service"));
+      let created: Span | undefined;
+
+      tracer.withSpan("GET-/api/files/:id", (span) => {
+        created = span;
+      });
+
+      expect(created?.name).toBe("GET-/api/files/_id");
+      expect(created?.attributes[ATTR_HTTP_REQUEST_METHOD]).toBe("BACKEND");
+      expect(created?.attributes[ATTR_HTTP_ROUTE]).toBe(
+        "test-service-1.0.0-GET-/api/files/_id",
+      );
+    });
+
+    it("forwards options and skips synthetic attributes when options are given", () => {
+      const tracer = makeTracer(tracerConfig("test-service"));
+      let created: Span | undefined;
+
+      tracer.withSpan(
+        "described",
+        (span) => {
+          created = span;
+        },
+        { kind: SpanKind.CLIENT, attributes: { "custom.attr": "value" } },
+      );
+
+      expect(created?.kind).toBe(SpanKind.CLIENT);
+      expect(created?.attributes["custom.attr"]).toBe("value");
+      expect(created?.attributes[ATTR_HTTP_REQUEST_METHOD]).toBeUndefined();
+      expect(created?.attributes[ATTR_HTTP_ROUTE]).toBeUndefined();
+    });
+
+    it("ends the span and rethrows when a sync callback throws", () => {
+      const tracer = makeTracer(tracerConfig("test-service"));
+      const endSpies = trackSpanEnds(tracer);
+      const error = new Error("sync failure");
+
+      expect(() =>
+        tracer.withSpan("throwing", () => {
+          throw error;
+        }),
+      ).toThrow(error);
+      expect(endSpies[0]).toHaveBeenCalledTimes(1);
+      expect(trace.getSpan(context.active())).toBeUndefined();
+    });
+
+    it("keeps the span active across await, ends it after resolution and returns the value", async () => {
+      const tracer = makeTracer(tracerConfig("test-service"));
+      const endSpies = trackSpanEnds(tracer);
+      let spanId: string | undefined;
+
+      const resultPromise = tracer.withSpan("async-operation", async (span) => {
+        spanId = span.spanContext().spanId;
+        await Promise.resolve();
+        expect(trace.getSpan(context.active())?.spanContext().spanId).toBe(
+          spanId,
+        );
+        expect(endSpies[0]).not.toHaveBeenCalled();
+        return "done";
+      });
+
+      expect(trace.getSpan(context.active())).toBeUndefined();
+      await expect(resultPromise).resolves.toBe("done");
+      expect(endSpies[0]).toHaveBeenCalledTimes(1);
+      expect(trace.getSpan(context.active())).toBeUndefined();
+    });
+
+    it("ends the span and propagates rejections from async callbacks", async () => {
+      const tracer = makeTracer(tracerConfig("test-service"));
+      const endSpies = trackSpanEnds(tracer);
+      const failure = new Error("async failure");
+
+      await expect(
+        tracer.withSpan("rejecting", async () => {
+          await Promise.resolve();
+          throw failure;
+        }),
+      ).rejects.toBe(failure);
+      expect(endSpies[0]).toHaveBeenCalledTimes(1);
+      expect(trace.getSpan(context.active())).toBeUndefined();
+    });
+
+    it("nests child spans under the active withSpan span", () => {
+      const tracer = makeTracer(tracerConfig("test-service"));
+      let parentSpan: Span | undefined;
+      let childSpan: Span | undefined;
+
+      tracer.withSpan("parent-operation", (parent) => {
+        parentSpan = parent;
+        tracer.withSpan("child-operation", (child) => {
+          childSpan = child;
+        });
+      });
+
+      expect(childSpan?.spanContext().traceId).toBe(
+        parentSpan?.spanContext().traceId,
+      );
+      expect(childSpan?.parentSpanContext?.spanId).toBe(
+        parentSpan?.spanContext().spanId,
+      );
+    });
+
+    it("inherits an explicit active parent span", () => {
+      const tracer = makeTracer(tracerConfig("test-service"));
+      const parent = tracer.startSpan("manual-parent");
+      let childSpan: Span | undefined;
+
+      context.with(trace.setSpan(context.active(), parent), () => {
+        tracer.withSpan("child-operation", (span) => {
+          childSpan = span;
+        });
+      });
+      parent.end();
+
+      expect(childSpan?.spanContext().traceId).toBe(
+        parent.spanContext().traceId,
+      );
+      expect(childSpan?.parentSpanContext?.spanId).toBe(
+        parent.spanContext().spanId,
+      );
+    });
+  });
+
+  describe("extractHttpHeader", () => {
+    const traceId = "0af7651916cd43dd8448eb211c80319c";
+    const spanId = "b7ad6b7169203331";
+    const traceparent = `00-${traceId}-${spanId}-01`;
+
+    it("extracts a remote parent span from a lowercase traceparent header", () => {
+      const extracted = StandardTracer.extractHttpHeader({
+        traceparent,
+      });
+      const spanContext = trace.getSpanContext(extracted);
+
+      expect(spanContext?.traceId).toBe(traceId);
+      expect(spanContext?.spanId).toBe(spanId);
+    });
+
+    it("matches header names case-insensitively", () => {
+      const extracted = StandardTracer.extractHttpHeader({
+        TraceParent: traceparent,
+        TRACESTATE: "vendor=opaque",
+      });
+      const spanContext = trace.getSpanContext(extracted);
+
+      expect(spanContext?.traceId).toBe(traceId);
+      expect(spanContext?.traceState?.get("vendor")).toBe("opaque");
+    });
+
+    it("joins array header values with a comma", () => {
+      const extracted = StandardTracer.extractHttpHeader({
+        traceparent: [traceparent],
+        tracestate: ["vendor=opaque", "other=value"],
+      });
+      const spanContext = trace.getSpanContext(extracted);
+
+      expect(spanContext?.traceId).toBe(traceId);
+      expect(spanContext?.traceState?.get("vendor")).toBe("opaque");
+      expect(spanContext?.traceState?.get("other")).toBe("value");
+    });
+
+    it("ignores non-string and missing headers without throwing", () => {
+      expect(() => StandardTracer.extractHttpHeader({})).not.toThrow();
+      expect(trace.getSpanContext(StandardTracer.extractHttpHeader({}))).toBe(
+        undefined,
+      );
+      const malformed = StandardTracer.extractHttpHeader({
+        traceparent: "not-a-traceparent",
+        other: 42 as unknown as string,
+        undefinedValue: undefined,
+      });
+      expect(trace.getSpanContext(malformed)).toBeUndefined();
+    });
+
+    it("ignores baggage headers", () => {
+      const extracted = StandardTracer.extractHttpHeader({
+        traceparent,
+        baggage: "tenant=acme",
+      });
+
+      expect(trace.getSpanContext(extracted)?.traceId).toBe(traceId);
+      expect(propagation.getBaggage(extracted)).toBeUndefined();
+    });
+
+    it("starts a child span carrying the incoming trace id and remote parent span id", () => {
+      const tracer = makeTracer(tracerConfig("test-service"));
+      let created: Span | undefined;
+
+      context.with(StandardTracer.extractHttpHeader({ traceparent }), () => {
+        tracer.withSpan("incoming-operation", (span) => {
+          created = span;
+        });
+      });
+
+      expect(created?.spanContext().traceId).toBe(traceId);
+      expect(created?.parentSpanContext?.spanId).toBe(spanId);
+      expect(created?.parentSpanContext?.isRemote).toBe(true);
     });
   });
 

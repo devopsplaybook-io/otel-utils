@@ -154,6 +154,8 @@ span.end();
 **Methods:**
 
 - `startSpan(name, parentSpan?, options?)` — Creates a span and returns the SDK `Span` from `@opentelemetry/sdk-trace`. Span names are sanitized to `[a-zA-Z0-9-_/]`. `parentSpan` accepts any API `Span` (for example from `trace.getSpan(context)` or `trace.wrapSpanContext(...)`), so callers need no cast. `options` is the full OpenTelemetry API `SpanOptions`: `kind`, `attributes`, `links`, `startTime` and `root`. `links` and `startTime` can only be set at span creation, not afterwards; `attributes` can also be added after creation with `span.setAttribute(...)`. When neither `parentSpan` nor `options` is given, the span is `SpanKind.INTERNAL` and carries `http.request.method=BACKEND` and a synthetic `http.route` attribute with the value `${serviceName}-${version}-${sanitizedSpanName}`. Passing a `parentSpan`, an `options` object (e.g. `{ kind: SpanKind.SERVER }`), or both forwards them to the OpenTelemetry SDK instead and skips those synthetic attributes, because the caller then describes the span itself. Generic HTTP dashboards that group by `http.request.method`/`http.route` count these spans as `BACKEND` requests with a synthetic route; this is intentional and consumed by otel-light.
+- `withSpan(name, fn, options?)` — Runs `fn(span)` with a span created by `startSpan(name, undefined, options)` set as the active span (`context.with(trace.setSpan(context.active(), span), ...)`), so nested `startSpan`/`withSpan` calls inherit it as parent. Span name sanitization, active-context parent inheritance and the `startSpan` defaults apply: without `options`, the synthetic `http.request.method=BACKEND`/`http.route` attributes are set; passing `options` opts out. The span ends exactly once when `fn` returns or throws, and when a returned Promise resolves or rejects (async callbacks are supported). Sync return values are returned unchanged, async results preserve the resolved value or rejection, and errors are re-thrown; the helper does not set error status or record exceptions automatically (matching OpenTelemetry `startActiveSpan` semantics).
+- `static extractHttpHeader<T extends object = Record<string, string | string[] | undefined>>(headers)` — Extracts the W3C trace context from incoming HTTP headers (for example `req.headers` in Node or a webhook payload header map) and returns a `Context` rooted at `ROOT_CONTEXT` carrying the remote parent span. Header names are matched case-insensitively, string values are used as-is, string-array values are joined with `,`, and non-string/`undefined` entries are skipped. Missing or malformed headers return an empty context without throwing. Only W3C trace context (`traceparent`/`tracestate`) is extracted; baggage is ignored, mirroring `updateHttpHeader`.
 - `static updateHttpHeader<T extends object = Record<string, string>>(context, headers?)` — Injects the W3C trace context of `context` into an HTTP headers object for propagation to downstream services, and returns that same object (a new one when omitted). Only `traceparent` and `tracestate` are injected: the propagation context is built from the span alone, so baggage and other active-context values are **not** propagated and an existing `baggage` header is left untouched.
 - `shutdown()` — Flushes buffered spans and shuts the tracer provider down. Idempotent.
 - `forceFlush()` — Flushes buffered spans to the collector without shutting the provider down; resolves immediately when no collector is configured or after `shutdown()`. Use it at checkpoints in short-lived jobs and serverless handlers.
@@ -170,6 +172,27 @@ const span = tracer.startSpan("checkout", undefined, {
 span.setAttribute("checkout.items", 3); // attributes can also be added afterwards
 span.end();
 ```
+
+**Nested spans and incoming propagation (jobs, webhooks)**
+
+`withSpan` keeps the span active for nested work, and `extractHttpHeader` turns incoming HTTP headers into a parent context for non-Fastify entry points such as background jobs and webhooks:
+
+```typescript
+import { context } from "@opentelemetry/api";
+
+function handleWebhook(headers: Record<string, string | string[] | undefined>) {
+  const parentContext = StandardTracer.extractHttpHeader(headers);
+  return context.with(parentContext, () =>
+    tracer.withSpan("webhook.process", async (span) => {
+      span.setAttribute("webhook.source", "billing");
+      const tenant = await loadTenant(); // child spans created here are nested
+      return tracer.withSpan("webhook.persist", () => saveTenant(tenant));
+    }),
+  );
+}
+```
+
+When `withSpan` is called without `options`, the span keeps the `startSpan` defaults (`http.request.method=BACKEND` and the synthetic `http.route`); pass `options` (for example `{ kind: SpanKind.SERVER }` for an incoming webhook) to describe the span yourself.
 
 #### Trace sampling
 
@@ -237,7 +260,7 @@ moduleLog.info("Hello world");
 - `getLogger()` — Returns the underlying OTel `Logger` or `undefined` (also `undefined` after `shutdown()`).
 - `getConsoleMode()` — Returns the current console mirroring mode (`always` by default).
 - `getLogLevel()` — Returns the current minimum log level (`info` by default).
-- `createModuleLogger(moduleName)` — Creates a `ModuleLogger` scoped to a module name. The logger reads `getConsoleMode()` and `getLogLevel()` at emit time, so it follows the configured mode and level even when it is created before `initOTel()`, and a re-initialisation changes the behaviour of existing loggers.
+- `createModuleLogger(moduleName, attributes?)` — Creates a `ModuleLogger` scoped to a module name, optionally with structured `attributes` (see `LogAttributes` below) attached to every record. The logger reads `getConsoleMode()` and `getLogLevel()` at emit time, so it follows the configured mode and level even when it is created before `initOTel()`, and a re-initialisation changes the behaviour of existing loggers.
 - `shutdown()` — Flushes buffered log records and shuts the logger provider down. Idempotent. No-op when no logs endpoint is configured. Queued in call order with `initOTel()`.
 - `forceFlush()` — Flushes buffered log records to the collector without shutting the provider down; resolves immediately when no logger provider exists, including after `shutdown()`. It waits for pending queued `initOTel()`/`shutdown()` work before reading the provider, so calling it right after `shutdown()` resolves as a no-op without touching the shut-down provider. Use it at checkpoints in short-lived jobs and serverless handlers.
 
@@ -295,13 +318,34 @@ log.error("connection failed", "timeout"); // any unknown value is normalised
 log.info("processing complete", activeSpan); // attach trace context
 ```
 
+**Structured attributes and child loggers**
+
+`LogAttributes` is an alias of the OpenTelemetry `Attributes` type (string, number, boolean or arrays of those values). Structured attributes can be attached at three levels:
+
+```typescript
+const log = logger.createModuleLogger("api", { tenant: "acme" }); // constructor attributes
+const requestLog = log.child({ "request.id": "req-1" }); // child attributes, merged over the parent
+requestLog.info("order loaded", { duration: 42, cached: true }); // per-call attributes
+requestLog.error("save failed", error, activeSpan, { "request.id": "req-2" });
+log.info("span and attributes", activeSpan, { duration: 12 }); // span as 2nd arg, attributes 3rd
+log.error("attributes only", undefined, { "request.id": "req-3" });
+```
+
+- `new ModuleLogger(module, standardLogger, options)` accepts `attributes?: LogAttributes` in `options`, and `child(attributes?)` returns a new `ModuleLogger` with the same module name, the same `standardLogger` reference (so dynamic log level and console mode still apply), the same explicit `consoleMode` override, and the parent attributes merged with the child ones (child wins). Neither call mutates the parent or the caller's objects. `undefined` and `null` entries are dropped.
+- Per-call attributes do not break the existing overloads: `trace`/`debug`/`info`/`warn` accept `(message, contextOrAttributes?, attributes?)`, and `error` accepts `(message, error?, contextOrAttributes?, attributes?)`. A span-like argument stays the span context; a non-span object is treated as attributes; trailing attributes merge after it (later wins). In `error`, a span-like second argument still shifts into the context, so `error("failed", span)`, `error("failed", span, attributes)`, `error("failed", error, attributes)` and `error("failed", error, span, attributes)` all work.
+- Precedence on the emitted record (later overwrites earlier): logger/child attributes, per-call attributes, then the library-reserved keys `log.type` and `log.module`, `exception.type`/`exception.message`/`exception.stacktrace` (only when an error is attached), and `span.id`/`trace.id` (only when a span is attached). Caller-supplied values for reserved keys are ignored, so they can never spoof `log.module`, exception details or trace correlation.
+- Console mirroring keeps the exact existing line format when no user attributes are present. When attributes are present they are appended as ` key=value` pairs after the message/error/span suffixes and before the stack line, in insertion order, excluding reserved keys; string values are printed as-is and other values (numbers, booleans, arrays) with `JSON.stringify`. For example, `requestLog.info("order loaded", { duration: 42 })` writes `[info] [api] order loaded request.id=req-1 duration=42`.
+
 **Methods:**
 
-- `trace(message, context?)` — Log at TRACE level; mirrored through `console.debug`.
-- `debug(message, context?)` — Log at DEBUG level; mirrored through `console.debug`.
-- `info(message, context?)` — Log at INFO level.
-- `warn(message, context?)` — Log at WARN level.
-- `error(message, error?, context?)` — Log at ERROR level. `error` accepts any value: `Error` instances are kept as-is, strings become `new Error(string)` and other values are serialised with `JSON.stringify` (falling back to `String`). `exception.type` and `exception.message` are always set; `exception.stacktrace` is set only when the error has a stack. `null`/`undefined` add no exception attributes. A `Span` passed as the second argument is treated as the context, so `error("failed", span)` and `error("failed", err, span)` both work.
+- `trace(message, contextOrAttributes?, attributes?)` — Log at TRACE level; mirrored through `console.debug`.
+- `debug(message, contextOrAttributes?, attributes?)` — Log at DEBUG level; mirrored through `console.debug`.
+- `info(message, contextOrAttributes?, attributes?)` — Log at INFO level.
+- `warn(message, contextOrAttributes?, attributes?)` — Log at WARN level.
+- `error(message, error?, contextOrAttributes?, attributes?)` — Log at ERROR level. `error` accepts any value: `Error` instances are kept as-is, strings become `new Error(string)` and other values are serialised with `JSON.stringify` (falling back to `String`). `exception.type` and `exception.message` are always set; `exception.stacktrace` is set only when the error has a stack. `null`/`undefined` add no exception attributes. A `Span` passed as the second argument is treated as the context, so `error("failed", span)`, `error("failed", span, attributes)` and `error("failed", err, span, attributes)` all work.
+- `child(attributes?)` — Returns a new `ModuleLogger` with the given attributes merged over this logger's attributes.
+
+Structured attributes, child loggers, `withSpan` and `extractHttpHeader` are additive and opt-in: existing APIs are unchanged and no new OpenTelemetry metric is introduced.
 
 When a `Span` is passed as `context`, the log record includes `span.id` and `trace.id` attributes for trace correlation, and the console line appends `trace.id=… span.id=…`.
 

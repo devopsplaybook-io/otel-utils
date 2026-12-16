@@ -1,12 +1,13 @@
 import {
   context,
   createContextKey,
+  defaultTextMapGetter,
   defaultTextMapSetter,
   ROOT_CONTEXT,
   trace,
   Tracer,
 } from "@opentelemetry/api";
-import type { Span as ApiSpan, SpanOptions } from "@opentelemetry/api";
+import type { Context, Span as ApiSpan, SpanOptions } from "@opentelemetry/api";
 import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
 import { W3CTraceContextPropagator } from "@opentelemetry/core";
 import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-http";
@@ -217,6 +218,72 @@ export class StandardTracer {
   }
 
   /**
+   * Runs `fn` with a span created through {@link startSpan} as the active
+   * span, and ends the span when `fn` returns or throws (including when a
+   * returned promise settles).
+   */
+  public withSpan<T>(
+    name: string,
+    fn: (span: Span) => T,
+    options?: StandardTracerStartSpanOptions,
+  ): T {
+    const span = this.startSpan(name, undefined, options);
+    let ended = false;
+    const endSpan = (): void => {
+      if (!ended) {
+        ended = true;
+        span.end();
+      }
+    };
+    const activeContext = trace.setSpan(context.active(), span);
+    let result: T;
+    try {
+      result = context.with(activeContext, () => fn(span));
+    } catch (error) {
+      endSpan();
+      throw error;
+    }
+    if (isPromiseLike(result)) {
+      return result.then(
+        (value) => {
+          endSpan();
+          return value;
+        },
+        (error) => {
+          endSpan();
+          throw error;
+        },
+      ) as T;
+    }
+    endSpan();
+    return result;
+  }
+
+  /**
+   * Extracts the W3C trace context from incoming HTTP headers, returning a
+   * context rooted at `ROOT_CONTEXT` that carries the remote parent span.
+   * Header names are matched case-insensitively, array values are joined with
+   * `,`; baggage is ignored.
+   */
+  public static extractHttpHeader<
+    T extends object = Record<string, string | string[] | undefined>,
+  >(headers: T): Context {
+    const normalized: Record<string, string> = {};
+    for (const [key, value] of Object.entries(headers)) {
+      if (typeof value === "string") {
+        normalized[key.toLowerCase()] = value;
+      } else if (Array.isArray(value)) {
+        normalized[key.toLowerCase()] = value.join(",");
+      }
+    }
+    return StandardTracer.PROPAGATOR.extract(
+      ROOT_CONTEXT,
+      normalized,
+      defaultTextMapGetter,
+    );
+  }
+
+  /**
    * Injects the W3C trace context of `context` into `headers` and returns it.
    *
    * The propagation context is built from the span alone (ROOT_CONTEXT), so
@@ -267,6 +334,14 @@ export class StandardTracer {
       this.ownsGlobalProvider = false;
     }
   }
+}
+
+function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as { then?: unknown }).then === "function"
+  );
 }
 
 /**
