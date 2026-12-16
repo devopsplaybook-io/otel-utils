@@ -66,9 +66,10 @@ export class StandardMeter {
   private shutdownPromise?: Promise<void>;
 
   constructor(config: ConfigOTelInterface) {
-    validateServiceIdentity(config);
-    this.serviceName = config.SERVICE_ID;
-    this.serviceVersion = config.VERSION;
+    const { SERVICE_ID: serviceName, VERSION: serviceVersion } =
+      validateServiceIdentity(config);
+    this.serviceName = serviceName;
+    this.serviceVersion = serviceVersion;
     let hasCollector = false;
     if (config.OPENTELEMETRY_COLLECTOR_HTTP_METRICS) {
       hasCollector = true;

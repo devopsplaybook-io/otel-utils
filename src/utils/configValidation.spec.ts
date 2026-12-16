@@ -37,9 +37,16 @@ describe("configValidation", () => {
 
   describe("validateServiceIdentity", () => {
     it("accepts non-empty SERVICE_ID and VERSION", () => {
-      expect(() =>
-        validateServiceIdentity(identity("my-service", "1.2.3")),
-      ).not.toThrow();
+      expect(validateServiceIdentity(identity("my-service", "1.2.3"))).toEqual({
+        SERVICE_ID: "my-service",
+        VERSION: "1.2.3",
+      });
+    });
+
+    it("returns trimmed SERVICE_ID and VERSION", () => {
+      expect(validateServiceIdentity(identity(" billing ", " 1.2.3 "))).toEqual(
+        { SERVICE_ID: "billing", VERSION: "1.2.3" },
+      );
     });
 
     it("rejects an empty SERVICE_ID", () => {
@@ -264,13 +271,36 @@ describe("configValidation", () => {
       },
     );
 
-    it("rejects header names with control characters", () => {
-      expect(() => normalizeHeaders({ "X-Bad\nName": "value" })).toThrow(
-        `[otel-utils] OPENTELEMETRY_COLLECTOR_HTTP_HEADERS header name ${JSON.stringify(
-          "X-Bad\nName",
-        )} must not contain CR/LF or other control characters`,
+    it("rejects header values with non-Latin-1 characters naming the key", () => {
+      expect(() => normalizeHeaders({ "X-Tenant": "emoji 😀" })).toThrow(
+        '[otel-utils] OPENTELEMETRY_COLLECTOR_HTTP_HEADERS["X-Tenant"] must contain only ISO-8859-1 characters allowed in an HTTP header value',
       );
     });
+
+    it("accepts empty values and Latin-1 characters", () => {
+      expect(
+        normalizeHeaders({ "X-Empty": "", "X-Latin1": "caf\u00e9 \u00ff" }),
+      ).toEqual({ "X-Empty": "", "X-Latin1": "caf\u00e9 \u00ff" });
+    });
+
+    it("accepts valid RFC 7230 token names", () => {
+      const input = {
+        "X-Custom_Header.1": "value",
+        "!#$%&'*+-.^_`|~": "token",
+      };
+      expect(normalizeHeaders(input)).toEqual(input);
+    });
+
+    it.each(["X Foo", "", "X:Bad", "X-Bad\nName", "X-é", "X\tName"])(
+      "rejects invalid header names naming the field: %p",
+      (name) => {
+        expect(() => normalizeHeaders({ [name]: "value" })).toThrow(
+          `[otel-utils] OPENTELEMETRY_COLLECTOR_HTTP_HEADERS header name ${JSON.stringify(
+            name,
+          )} must be a valid HTTP header name (RFC 7230 token)`,
+        );
+      },
+    );
   });
 
   describe("normalizeCompression", () => {

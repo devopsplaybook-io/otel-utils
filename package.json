@@ -1,6 +1,6 @@
 {
   "name": "@devopsplaybook.io/otel-utils",
-  "version": "1.18.0",
+  "version": "1.19.0",
   "description": "Utility to simplify integration with Open Telemetry",
   "keywords": [
     "Open",

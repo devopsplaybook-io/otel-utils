@@ -48,6 +48,8 @@ function coerceFiniteNumber(value: unknown): number | undefined {
   return undefined;
 }
 
+const HEADER_NAME_TOKEN_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+
 export function containsControlCharacters(value: string): boolean {
   for (let index = 0; index < value.length; index += 1) {
     if (value.charCodeAt(index) <= 0x1f || value.charCodeAt(index) === 0x7f) {
@@ -57,9 +59,23 @@ export function containsControlCharacters(value: string): boolean {
   return false;
 }
 
+export function isValidHeaderName(name: string): boolean {
+  return HEADER_NAME_TOKEN_RE.test(name);
+}
+
+export function isValidHeaderValue(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code <= 0x1f || code === 0x7f || code > 0xff) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function validateServiceIdentity(
   config: Pick<ConfigOTelInterface, "SERVICE_ID" | "VERSION">,
-): void {
+): { SERVICE_ID: string; VERSION: string } {
   if (
     typeof config.SERVICE_ID !== "string" ||
     config.SERVICE_ID.trim() === ""
@@ -69,6 +85,10 @@ export function validateServiceIdentity(
   if (typeof config.VERSION !== "string" || config.VERSION.trim() === "") {
     throw new Error("[otel-utils] VERSION must be a non-empty string");
   }
+  return {
+    SERVICE_ID: config.SERVICE_ID.trim(),
+    VERSION: config.VERSION.trim(),
+  };
 }
 
 export function resolveTraceSampler(
@@ -226,9 +246,9 @@ export function normalizeHeaders(value: unknown): Record<string, string> {
   }
   const headers: Record<string, string> = {};
   for (const [name, headerValue] of Object.entries(value)) {
-    if (containsControlCharacters(name)) {
+    if (!isValidHeaderName(name)) {
       throw new Error(
-        `[otel-utils] OPENTELEMETRY_COLLECTOR_HTTP_HEADERS header name ${JSON.stringify(name)} must not contain CR/LF or other control characters`,
+        `[otel-utils] OPENTELEMETRY_COLLECTOR_HTTP_HEADERS header name ${JSON.stringify(name)} must be a valid HTTP header name (RFC 7230 token)`,
       );
     }
     if (typeof headerValue !== "string") {
@@ -239,6 +259,11 @@ export function normalizeHeaders(value: unknown): Record<string, string> {
     if (containsControlCharacters(headerValue)) {
       throw new Error(
         `[otel-utils] OPENTELEMETRY_COLLECTOR_HTTP_HEADERS["${name}"] must not contain CR/LF or other control characters`,
+      );
+    }
+    if (!isValidHeaderValue(headerValue)) {
+      throw new Error(
+        `[otel-utils] OPENTELEMETRY_COLLECTOR_HTTP_HEADERS["${name}"] must contain only ISO-8859-1 characters allowed in an HTTP header value`,
       );
     }
     headers[name] = headerValue;

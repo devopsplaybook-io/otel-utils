@@ -82,9 +82,8 @@ export class StandardLogger implements StandardLoggerInterface {
     // Prepare then commit: normalise and validate everything, and build the
     // new provider, before touching instance state. A throw anywhere above or
     // below the commit point leaves the previous configuration untouched.
-    validateServiceIdentity(config);
-    const serviceName = config.SERVICE_ID;
-    const serviceVersion = config.VERSION;
+    const { SERVICE_ID: serviceName, VERSION: serviceVersion } =
+      validateServiceIdentity(config);
     const resource = createOTelResource(
       serviceName,
       serviceVersion,

@@ -1,5 +1,6 @@
 import { diag, DiagLogLevel, type DiagLogger } from "@opentelemetry/api";
 import {
+  collectRedactionSecrets,
   configureDiagnostics,
   createRedactingConsoleLogger,
   DIAG_LEVEL_VALUES,
@@ -76,6 +77,108 @@ describe("diagnostics", () => {
       expect(warnSpy).toHaveBeenCalledTimes(1);
       expect(setLoggerSpy).not.toHaveBeenCalled();
     });
+
+    it("redacts a generic Authorization header and its credential over generic headers", () => {
+      const setLoggerSpy = jest.spyOn(diag, "setLogger");
+      const errorSpy = jest
+        .spyOn(console, "error")
+        .mockImplementation(() => {});
+
+      configureDiagnostics({
+        OPENTELEMETRY_DIAG_LOG_LEVEL: "error",
+        OPENTELEMETRY_COLLECTOR_HTTP_HEADERS: {
+          Authorization: "Bearer generic-secret",
+        },
+      });
+
+      const logger = setLoggerSpy.mock.calls[0][0] as DiagLogger;
+      logger.error(
+        "headers",
+        { authorization: "Bearer generic-secret" },
+        "token generic-secret",
+      );
+
+      const output = errorSpy.mock.calls[0][0] as string;
+      expect(output).toContain("[REDACTED]");
+      expect(output).not.toContain("generic-secret");
+      expect(output).not.toContain("Bearer generic-secret");
+    });
+
+    it("never throws on malformed headers", () => {
+      const setLoggerSpy = jest.spyOn(diag, "setLogger");
+
+      for (const headers of [null, "nope", 42, ["a"], { Authorization: 42 }]) {
+        expect(() =>
+          configureDiagnostics({
+            OPENTELEMETRY_DIAG_LOG_LEVEL: "error",
+            OPENTELEMETRY_COLLECTOR_HTTP_HEADERS: headers as unknown as Record<
+              string,
+              string
+            >,
+          }),
+        ).not.toThrow();
+      }
+      expect(setLoggerSpy).toHaveBeenCalledTimes(5);
+    });
+  });
+
+  describe("collectRedactionSecrets", () => {
+    it("collects the bearer token, generic Authorization values and credentials", () => {
+      expect(
+        collectRedactionSecrets({
+          OPENTELEMETRY_COLLECT_AUTHORIZATION_HEADER: "bearer-token",
+          OPENTELEMETRY_COLLECTOR_HTTP_HEADERS: {
+            authorization: " Bearer generic-secret ",
+            "X-Tenant": "ignored",
+          },
+        }),
+      ).toEqual(["Bearer generic-secret", "generic-secret", "bearer-token"]);
+    });
+
+    it("ignores missing, blank and non-string values", () => {
+      expect(collectRedactionSecrets({})).toEqual([]);
+      expect(
+        collectRedactionSecrets({
+          OPENTELEMETRY_COLLECT_AUTHORIZATION_HEADER: "",
+          OPENTELEMETRY_COLLECTOR_HTTP_HEADERS: {
+            Authorization: "   ",
+            "X-Other": "value",
+          },
+        }),
+      ).toEqual([]);
+      expect(
+        collectRedactionSecrets({
+          OPENTELEMETRY_COLLECTOR_HTTP_HEADERS: {
+            Authorization: 42,
+          } as unknown as Record<string, string>,
+        }),
+      ).toEqual([]);
+    });
+
+    it("handles non-object header maps defensively", () => {
+      for (const headers of [null, "headers", 42, ["a"]]) {
+        expect(
+          collectRedactionSecrets({
+            OPENTELEMETRY_COLLECTOR_HTTP_HEADERS: headers as unknown as Record<
+              string,
+              string
+            >,
+          }),
+        ).toEqual([]);
+      }
+    });
+
+    it("deduplicates secrets and keeps only a single-scheme value as-is", () => {
+      expect(
+        collectRedactionSecrets({
+          OPENTELEMETRY_COLLECT_AUTHORIZATION_HEADER: "same",
+          OPENTELEMETRY_COLLECTOR_HTTP_HEADERS: {
+            authorization: "same",
+            Authorization: "Api-Key",
+          },
+        }),
+      ).toEqual(["Api-Key", "same"]);
+    });
   });
 
   describe("createRedactingConsoleLogger", () => {
@@ -130,5 +233,26 @@ describe("diagnostics", () => {
       expect(output).toContain("undefined");
       expect(output).toContain("message-only error");
     });
+
+    it.each(Object.keys(consoleMethods) as (keyof DiagLogger)[])(
+      "redacts multiple secrets longest-first from %s output",
+      (level) => {
+        const consoleSpy = jest
+          .spyOn(console, consoleMethods[level as keyof typeof consoleMethods])
+          .mockImplementation(() => {}) as jest.SpyInstance;
+        const logger = createRedactingConsoleLogger([
+          "generic-secret",
+          "Bearer generic-secret",
+          "",
+        ]);
+
+        logger[level]("failed with Bearer generic-secret and generic-secret");
+
+        const output = consoleSpy.mock.calls[0][0] as string;
+        expect(output).toContain("[REDACTED]");
+        expect(output).not.toContain("generic-secret");
+        expect(output).not.toContain("Bearer generic-secret");
+      },
+    );
   });
 });
