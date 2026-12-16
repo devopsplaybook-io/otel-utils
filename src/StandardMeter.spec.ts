@@ -124,6 +124,68 @@ describe("StandardMeter", () => {
     warnSpy.mockRestore();
   });
 
+  describe("test-mode export guard", () => {
+    let originalNodeEnv: string | undefined;
+
+    beforeEach(() => {
+      originalNodeEnv = process.env.NODE_ENV;
+    });
+
+    afterEach(() => {
+      if (originalNodeEnv === undefined) {
+        delete process.env.NODE_ENV;
+      } else {
+        process.env.NODE_ENV = originalNodeEnv;
+      }
+    });
+
+    it("suppresses the exporter, reader and global provider in test mode without opt-in", async () => {
+      process.env.NODE_ENV = "test";
+      delete process.env.OPENTELEMETRY_TEST_EXPORT;
+
+      const meter = makeMeter(
+        meterConfig("metric-service", "http://collector:4318/v1/metrics"),
+      );
+
+      expect(mockExporterConstructor).not.toHaveBeenCalled();
+      expect(metricReaderOptions()).toHaveLength(0);
+      const counter = meter.createCounter("local.counter");
+      counter.add(1);
+      await expect(meter.forceFlush()).resolves.toBeUndefined();
+      await expect(meter.shutdown()).resolves.toBeUndefined();
+    });
+
+    it("registers the global meter provider when opted in during tests", async () => {
+      process.env.NODE_ENV = "test";
+      process.env.OPENTELEMETRY_TEST_EXPORT = "true";
+
+      const meter = makeMeter(
+        meterConfig("metric-service", "http://collector:4318/v1/metrics"),
+      );
+
+      expect(mockExporterConstructor).toHaveBeenCalledTimes(1);
+      expect(metricReaderOptions()).toHaveLength(1);
+      expect(metrics.getMeterProvider()).toBe(
+        (meter as unknown as { meterProvider: unknown }).meterProvider,
+      );
+    });
+
+    it.each(["production", "development"])(
+      "exports in %s without opt-in",
+      async (nodeEnv) => {
+        process.env.NODE_ENV = nodeEnv;
+        delete process.env.OPENTELEMETRY_TEST_EXPORT;
+
+        makeMeter(
+          meterConfig("metric-service", "http://collector:4318/v1/metrics"),
+        );
+
+        expect(mockExporterConstructor).toHaveBeenCalledTimes(1);
+        expect(metricReaderOptions()).toHaveLength(1);
+      },
+    );
+  });
+
   it("builds the metric exporter with URL and concurrency limit and honors the export interval", async () => {
     const meter = makeMeter({
       SERVICE_ID: "metric-service",
