@@ -12,7 +12,7 @@ Requires Node.js 22 or newer (`engines` in `package.json`).
 
 ## Configuration
 
-All classes accept a `ConfigOTelInterface` object. The fields mirror environment variables in the consuming application (for example `common-utils`' `ConfigBase`); the library itself does not read `process.env`.
+All classes accept a `ConfigOTelInterface` object. The fields mirror environment variables in the consuming application (for example `common-utils`' `ConfigBase`); the library reads configuration only from the passed config object, not from `process.env` — the only environment reads are the test-mode guard (`NODE_ENV` and `OPENTELEMETRY_TEST_EXPORT`, see below).
 
 | Field                                                      | Type                                                            | Default                 | Description                                                                    |
 | ---------------------------------------------------------- | --------------------------------------------------------------- | ----------------------- | ------------------------------------------------------------------------------ |
@@ -46,7 +46,7 @@ All classes accept a `ConfigOTelInterface` object. The fields mirror environment
 | `OPENTELEMETRY_COLLECT_AUTHORIZATION_HEADER`               | `string?`                                                       | —                       | Bearer token for collector auth (trimmed; blank = unset)                       |
 | `OPENTELEMETRY_TEST_EXPORT`                                | `"true" \| string?`                                             | —                       | Opt in to exporter creation while `NODE_ENV=test`                              |
 
-`SERVICE_ID` and `VERSION` must be non-empty strings. `StandardTracer`/`StandardMeter` constructors and `StandardLogger.initOTel` fail fast with `[otel-utils] SERVICE_ID must be a non-empty string` / `[otel-utils] VERSION must be a non-empty string` otherwise. Non-blank values are trimmed, so `" billing "` is recorded as `"billing"` (matching `SERVICE_INSTANCE_ID` and `DEPLOYMENT_ENVIRONMENT_NAME`). A failed re-initialisation of `StandardLogger` keeps the previous provider, console mode and log level in place.
+`SERVICE_ID` and `VERSION` must be non-empty strings. `StandardTracer`/`StandardMeter` constructors and `StandardLogger.initOTel` fail fast with `[otel-utils] SERVICE_ID must be a non-empty string` / `[otel-utils] VERSION must be a non-empty string` otherwise. Non-blank values are trimmed, so `" billing "` is recorded as `"billing"` (matching `SERVICE_INSTANCE_ID` and `DEPLOYMENT_ENVIRONMENT_NAME`). A re-initialisation of `StandardLogger` that fails configuration validation leaves the previous provider, console mode and log level untouched; a failure while shutting down the previous provider releases it, so `getLogger()` returns `undefined` and the new console mode and log level are not applied.
 
 `SERVICE_INSTANCE_ID` and `DEPLOYMENT_ENVIRONMENT_NAME` are optional: `undefined` or a blank/whitespace-only string means "unset", any other non-string value throws `[otel-utils] <VARIABLE> must be a string when set`. Non-blank values are trimmed, so `" prod "` is recorded as `"prod"`. `OPENTELEMETRY_RESOURCE_ATTRIBUTES` must be an object whose values are strings, finite numbers or booleans; anything else throws an `Error` naming `OPENTELEMETRY_RESOURCE_ATTRIBUTES` and the offending key. An invalid `OPENTELEMETRY_TRACES_SAMPLER` logs one `console.warn` and falls back to `parentbased_always_on`; a missing or invalid `OPENTELEMETRY_TRACES_SAMPLER_ARG` for the ratio samplers logs one `console.warn` and falls back to `1` (see [Trace sampling](#trace-sampling)).
 
@@ -268,7 +268,7 @@ moduleLog.info("Hello world");
 
 **Methods:**
 
-- `initOTel(config)` — Initializes the logger provider and optional OTLP exporter, and registers the provider globally when a logs endpoint is configured and no other logger provider is registered. Returns `Promise<void>`; a previous provider is flushed and shut down first. Queued in call order with `shutdown()` — see [Provider lifecycle](#provider-lifecycle). The operation is all-or-nothing: if validation fails, the previous provider, console mode and log level are left unchanged.
+- `initOTel(config)` — Initializes the logger provider and optional OTLP exporter, and registers the provider globally when a logs endpoint is configured and no other logger provider is registered. Returns `Promise<void>`; a previous provider is flushed and shut down first. Queued in call order with `shutdown()` — see [Provider lifecycle](#provider-lifecycle). Configuration validation failures leave the previous provider, console mode and log level untouched; a failure while shutting down the previous provider releases it (`getLogger()` returns `undefined`), shuts down the new provider, and does not apply the new console mode or log level.
 - `getLogger()` — Returns the underlying OTel `Logger` or `undefined` (also `undefined` after `shutdown()`).
 - `getConsoleMode()` — Returns the current console mirroring mode (`always` by default).
 - `getLogLevel()` — Returns the current minimum log level (`info` by default).
@@ -566,7 +566,7 @@ All three signals share the same service identity (name + version), the optional
 - `@opentelemetry/core` — W3C trace context propagation
 - `@opentelemetry/resources` / `@opentelemetry/semantic-conventions` — Resource attributes
 
-Runtime dependencies are clean: `npm audit --omit=dev` reports no vulnerabilities. The full `npm audit` reports no critical or high advisories: the dev-only `cross-spawn` advisory chain was cleared by refreshing the lockfile to `cross-spawn@7.1.2`. It still reports 18 moderate, dev-only advisories in the Jest/Babel toolchain (`glob`, `minimatch`, `test-exclude`, `babel-jest`/`babel-plugin-istanbul` and Jest packages such as `@jest/*`, `jest`, `jest-cli`); the available fix (`jest@30.4.2`) is flagged semver-major by npm, so they are tracked by the regular dependency-update task and not addressed here.
+Runtime dependencies are clean: `npm audit --omit=dev` reports 0 vulnerabilities. The full `npm audit` reports 18 moderate, dev-only advisories and no high or critical advisories: the lockfile was refreshed to `js-yaml@3.15.3` to clear the dev-only high `js-yaml` advisory (GHSA-2xrw-5p2q-h55j). The remaining moderate advisories are all in the dev-only Jest/Babel toolchain (`@jest/*`, `babel-jest`, `babel-plugin-istanbul`, `glob`, `jest`, `jest-cli`, `jest-config`, `jest-runtime`, `jest-runner`, `jest-circus`, `jest-snapshot`, `jest-resolve-dependencies`, `minimatch`, `test-exclude`); the available Jest fix is flagged semver-major by npm, so they are tracked by the regular dependency-update task and not addressed here.
 
 ## Build
 
