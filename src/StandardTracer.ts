@@ -98,6 +98,16 @@ function buildSampler(config: ConfigOTelInterface): Sampler {
   }
 }
 
+const SPAN_NAME_SANITIZE_RE = /[^a-zA-Z0-9-_/]/g;
+
+/**
+ * Replaces every character outside `[a-zA-Z0-9-_/]` with `_`, the span-name
+ * sanitisation applied by `StandardTracer.startSpan`.
+ */
+export function sanitizeSpanName(name: string): string {
+  return name.replace(SPAN_NAME_SANITIZE_RE, "_");
+}
+
 /**
  * Creates spans through a `TracerProvider` owned by this instance.
  *
@@ -108,7 +118,6 @@ function buildSampler(config: ConfigOTelInterface): Sampler {
  * is configured once, in its constructor.
  */
 export class StandardTracer {
-  private static readonly SPAN_NAME_SANITIZE_RE = /[^a-zA-Z0-9-_/]/g;
   private static readonly PROPAGATOR = new W3CTraceContextPropagator();
 
   private traceProvider: TracerProvider;
@@ -200,10 +209,7 @@ export class StandardTracer {
     parentSpan?: ApiSpan,
     options?: StandardTracerStartSpanOptions,
   ): Span {
-    const sanitizedName = name.replace(
-      StandardTracer.SPAN_NAME_SANITIZE_RE,
-      "_",
-    );
+    const sanitizedName = sanitizeSpanName(name);
     if (parentSpan) {
       return this.tracer.startSpan(
         sanitizedName,
