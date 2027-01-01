@@ -297,9 +297,45 @@ describe("StandardTracer", () => {
       const span = tracer.startSpan("GET-/api/files/:id", undefined, {
         kind: SpanKind.SERVER,
       });
+      expect(span.name).toBe("GET-/api/files/_id");
       expect(span.kind).toBe(SpanKind.SERVER);
       expect(span.attributes[ATTR_HTTP_REQUEST_METHOD]).toBeUndefined();
       expect(span.attributes[ATTR_HTTP_ROUTE]).toBeUndefined();
+      span.end();
+    });
+
+    it("keeps the span name verbatim when sanitizeSpanName is false", () => {
+      const tracer = makeTracer(tracerConfig("test-service"));
+      const span = tracer.startSpan("GET /api/files/:id", undefined, {
+        kind: SpanKind.SERVER,
+        sanitizeSpanName: false,
+      });
+      expect(span.name).toBe("GET /api/files/:id");
+      expect(span.kind).toBe(SpanKind.SERVER);
+      expect(span.attributes[ATTR_HTTP_REQUEST_METHOD]).toBeUndefined();
+      expect(span.attributes[ATTR_HTTP_ROUTE]).toBeUndefined();
+      span.end();
+    });
+
+    it("keeps the span name verbatim with a parent span", () => {
+      const tracer = makeTracer(tracerConfig("test-service"));
+      const parent = tracer.startSpan("parent-operation");
+      const child = tracer.startSpan("GET /api/files/:id", parent, {
+        sanitizeSpanName: false,
+      });
+      expect(child.name).toBe("GET /api/files/:id");
+      expect(child.spanContext().traceId).toBe(parent.spanContext().traceId);
+      expect(child.parentSpanContext?.spanId).toBe(parent.spanContext().spanId);
+      child.end();
+      parent.end();
+    });
+
+    it("sanitizes the span name when sanitizeSpanName is true", () => {
+      const tracer = makeTracer(tracerConfig("test-service"));
+      const span = tracer.startSpan("GET /api/files/:id", undefined, {
+        sanitizeSpanName: true,
+      });
+      expect(span.name).toBe("GET_/api/files/_id");
       span.end();
     });
 
