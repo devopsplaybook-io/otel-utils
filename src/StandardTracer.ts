@@ -71,8 +71,28 @@ const ALREADY_REGISTERED_WARNING =
  * parentless default attributes (`http.request.method=BACKEND` and the
  * synthetic `http.route`) are not added. `links` and `startTime` can only be
  * set at span creation, not afterwards.
+ *
+ * `sanitizeSpanName` (default `true`) applies {@link sanitizeSpanName} to the
+ * span name, replacing every character outside `[a-zA-Z0-9-_/]` with `_`.
+ * Set it to `false` to keep the span name verbatim (for example an HTTP
+ * semantic-convention `{method} {route}` name such as `GET /api/files/:id`);
+ * the flag is consumed by {@link StandardTracer.startSpan} and never forwarded
+ * to the OpenTelemetry SDK.
  */
-export type StandardTracerStartSpanOptions = SpanOptions;
+export interface StandardTracerStartSpanOptions extends SpanOptions {
+  sanitizeSpanName?: boolean;
+}
+
+function toSpanOptions(
+  options: StandardTracerStartSpanOptions | undefined,
+): SpanOptions | undefined {
+  if (!options) {
+    return undefined;
+  }
+  const spanOptions: StandardTracerStartSpanOptions = { ...options };
+  delete spanOptions.sanitizeSpanName;
+  return spanOptions;
+}
 
 function buildSampler(config: ConfigOTelInterface): Sampler {
   const { sampler, ratio } = resolveTraceSampler(
@@ -204,27 +224,34 @@ export class StandardTracer {
     return this.traceProvider.forceFlush();
   }
 
+  /**
+   * Creates a span. The span name is sanitized with {@link sanitizeSpanName}
+   * unless `options.sanitizeSpanName` is `false`, in which case it is kept
+   * verbatim.
+   */
   public startSpan(
     name: string,
     parentSpan?: ApiSpan,
     options?: StandardTracerStartSpanOptions,
   ): Span {
-    const sanitizedName = sanitizeSpanName(name);
+    const spanName =
+      options?.sanitizeSpanName === false ? name : sanitizeSpanName(name);
+    const spanOptions = toSpanOptions(options);
     if (parentSpan) {
       return this.tracer.startSpan(
-        sanitizedName,
-        options,
+        spanName,
+        spanOptions,
         trace.setSpan(context.active(), parentSpan),
       ) as Span;
     }
-    if (options) {
-      return this.tracer.startSpan(sanitizedName, options) as Span;
+    if (spanOptions) {
+      return this.tracer.startSpan(spanName, spanOptions) as Span;
     }
-    const span = this.tracer.startSpan(sanitizedName) as Span;
+    const span = this.tracer.startSpan(spanName) as Span;
     span.setAttribute(ATTR_HTTP_REQUEST_METHOD, `BACKEND`);
     span.setAttribute(
       ATTR_HTTP_ROUTE,
-      `${this.serviceName}-${this.serviceVersion}-${sanitizedName}`,
+      `${this.serviceName}-${this.serviceVersion}-${spanName}`,
     );
     return span;
   }
