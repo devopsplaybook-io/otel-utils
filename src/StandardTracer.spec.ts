@@ -3,6 +3,7 @@ import {
   createTraceState,
   diag,
   DiagLogLevel,
+  INVALID_SPAN_CONTEXT,
   propagation,
   SpanKind,
   TraceFlags,
@@ -590,6 +591,80 @@ describe("StandardTracer", () => {
       expect(headers.traceparent).toContain("0af7651916cd43dd8448eb211c80319c");
       expect(headers.tracestate).toBe("vendor=opaque");
       expect(headers.baggage).toBeUndefined();
+    });
+
+    it("removes case-variant trace headers and leaves a single lowercase pair", () => {
+      const apiSpan = trace.wrapSpanContext({
+        traceId: "0af7651916cd43dd8448eb211c80319c",
+        spanId: "b7ad6b7169203331",
+        traceFlags: TraceFlags.SAMPLED,
+        traceState: createTraceState("vendor=opaque"),
+      });
+      const headers: Record<string, string> = {
+        Traceparent: "old",
+        TRACEPARENT: "older",
+        TraceState: "old=1",
+        "x-custom": "value",
+        baggage: "tenant=acme",
+      };
+      const result = StandardTracer.updateHttpHeader(apiSpan, headers);
+
+      expect(result).toBe(headers);
+      expect(headers.traceparent).toContain("0af7651916cd43dd8448eb211c80319c");
+      expect(headers.tracestate).toBe("vendor=opaque");
+      expect(
+        Object.keys(headers).filter(
+          (key) => key.toLowerCase() === "traceparent",
+        ),
+      ).toEqual(["traceparent"]);
+      expect(
+        Object.keys(headers).filter(
+          (key) => key.toLowerCase() === "tracestate",
+        ),
+      ).toEqual(["tracestate"]);
+      expect(headers["x-custom"]).toBe("value");
+      expect(headers.baggage).toBe("tenant=acme");
+    });
+
+    it("accepts the Context returned by extractHttpHeader", () => {
+      const traceId = "0af7651916cd43dd8448eb211c80319c";
+      const spanId = "b7ad6b7169203331";
+      const extracted = StandardTracer.extractHttpHeader({
+        Traceparent: `00-${traceId}-${spanId}-01`,
+        TraceState: "vendor=opaque",
+      });
+      const headers: Record<string, string> = { Traceparent: "old" };
+      const result = StandardTracer.updateHttpHeader(extracted, headers);
+
+      expect(result).toBe(headers);
+      expect(headers.traceparent).toContain(traceId);
+      expect(headers.traceparent).toContain(spanId);
+      expect(headers.tracestate).toBe("vendor=opaque");
+      expect(headers.Traceparent).toBeUndefined();
+    });
+
+    it("leaves headers unchanged when the Context carries no span", () => {
+      const empty = StandardTracer.extractHttpHeader({});
+      const headers: Record<string, string> = {
+        Traceparent: "old",
+        "x-custom": "value",
+      };
+      const result = StandardTracer.updateHttpHeader(empty, headers);
+
+      expect(result).toBe(headers);
+      expect(headers).toEqual({ Traceparent: "old", "x-custom": "value" });
+    });
+
+    it("leaves headers unchanged when the span context is invalid", () => {
+      const apiSpan = trace.wrapSpanContext(INVALID_SPAN_CONTEXT);
+      const headers: Record<string, string> = {
+        Traceparent: "old",
+        "x-custom": "value",
+      };
+      const result = StandardTracer.updateHttpHeader(apiSpan, headers);
+
+      expect(result).toBe(headers);
+      expect(headers).toEqual({ Traceparent: "old", "x-custom": "value" });
     });
   });
 
