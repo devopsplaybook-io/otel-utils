@@ -28,6 +28,8 @@ const RESERVED_ATTRIBUTE_KEYS = new Set([
   "trace.id",
 ]);
 
+const EMPTY_ATTRIBUTES: Attributes = Object.freeze({}) as Attributes;
+
 export class ModuleLogger {
   private module: string;
   private standardLogger: StandardLoggerInterface;
@@ -46,10 +48,14 @@ export class ModuleLogger {
   }
 
   public child(attributes?: LogAttributes): ModuleLogger {
-    return new ModuleLogger(this.module, this.standardLogger, {
+    const child = new ModuleLogger(this.module, this.standardLogger, {
       consoleMode: this.consoleModeOverride,
-      attributes: mergeAttributes(this.attributes, attributes),
     });
+    child.attributes = mergeNormalizedAttributes(
+      this.attributes,
+      normalizeAttributes(attributes),
+    );
+    return child;
   }
 
   public trace(
@@ -123,12 +129,14 @@ export class ModuleLogger {
     attributes?: LogAttributes,
   ): void {
     let spanContext: Span | undefined;
-    let callAttributes: LogAttributes | undefined;
+    let callAttributes: Attributes = EMPTY_ATTRIBUTES;
     if (isSpanLike(contextOrAttributes)) {
       spanContext = contextOrAttributes;
     } else {
       if (contextOrAttributes !== undefined) {
-        callAttributes = contextOrAttributes as LogAttributes;
+        callAttributes = normalizeAttributes(
+          contextOrAttributes as LogAttributes,
+        );
       }
       if (isSpanLike(error)) {
         spanContext = error;
@@ -136,7 +144,10 @@ export class ModuleLogger {
       }
     }
     if (attributes !== undefined) {
-      callAttributes = mergeAttributes(callAttributes, attributes);
+      callAttributes = mergeNormalizedAttributes(
+        callAttributes,
+        normalizeAttributes(attributes),
+      );
     }
     this.display(
       "error",
@@ -160,7 +171,10 @@ export class ModuleLogger {
       return;
     }
 
-    const userAttributes = mergeAttributes(this.attributes, callAttributes);
+    const userAttributes = mergeNormalizedAttributes(
+      this.attributes,
+      callAttributes,
+    );
     const attributes: Attributes = { ...userAttributes };
     attributes["log.type"] = "custom";
     attributes["log.module"] = this.module;
@@ -229,33 +243,40 @@ export class ModuleLogger {
 }
 
 function normalizeAttributes(attributes?: LogAttributes): Attributes {
-  const normalized: Attributes = {};
   if (!attributes) {
-    return normalized;
+    return EMPTY_ATTRIBUTES;
   }
+  let normalized: Attributes | undefined;
   for (const [key, value] of Object.entries(attributes)) {
     if (
       value !== undefined &&
       value !== null &&
       !RESERVED_ATTRIBUTE_KEYS.has(key)
     ) {
+      normalized ??= {};
       normalized[key] = value;
     }
   }
-  return normalized;
+  return normalized ?? EMPTY_ATTRIBUTES;
 }
 
-function mergeAttributes(
-  base?: LogAttributes,
-  overrides?: LogAttributes,
+function mergeNormalizedAttributes(
+  base: Attributes,
+  overrides?: Attributes,
 ): Attributes {
-  return { ...normalizeAttributes(base), ...normalizeAttributes(overrides) };
+  if (overrides === undefined || overrides === EMPTY_ATTRIBUTES) {
+    return base;
+  }
+  if (base === EMPTY_ATTRIBUTES) {
+    return overrides;
+  }
+  return { ...base, ...overrides };
 }
 
 function resolveCallArguments(
   contextOrAttributes?: Span | LogAttributes,
   attributes?: LogAttributes,
-): { context?: Span; attributes: LogAttributes } {
+): { context?: Span; attributes: Attributes } {
   if (isSpanLike(contextOrAttributes)) {
     return {
       context: contextOrAttributes,
@@ -264,7 +285,10 @@ function resolveCallArguments(
   }
   return {
     context: undefined,
-    attributes: mergeAttributes(contextOrAttributes, attributes),
+    attributes: mergeNormalizedAttributes(
+      normalizeAttributes(contextOrAttributes),
+      normalizeAttributes(attributes),
+    ),
   };
 }
 
