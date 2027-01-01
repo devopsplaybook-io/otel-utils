@@ -3,6 +3,7 @@ import {
   createContextKey,
   defaultTextMapGetter,
   defaultTextMapSetter,
+  isSpanContextValid,
   ROOT_CONTEXT,
   trace,
   Tracer,
@@ -288,17 +289,39 @@ export class StandardTracer {
   }
 
   /**
-   * Injects the W3C trace context of `context` into `headers` and returns it.
+   * Injects the W3C trace context of `spanOrContext` into `headers` and returns
+   * it. `spanOrContext` may be an OpenTelemetry API `Span` or a `Context` (for
+   * example the `Context` returned by {@link extractHttpHeader}).
+   *
+   * Existing header keys whose lowercased name is `traceparent` or `tracestate`
+   * are removed before injecting, so a single lowercase pair is produced even
+   * when the target headers already contain case variants. When a `Context`
+   * carries no span (or the span context is invalid), nothing is injected and
+   * `headers` is returned unchanged.
    *
    * The propagation context is built from the span alone (ROOT_CONTEXT), so
-   * only traceparent/tracestate are injected; baggage is not propagated.
+   * only traceparent/tracestate are injected; baggage is not propagated and an
+   * existing `baggage` header is left untouched.
    */
   public static updateHttpHeader<T extends object = Record<string, string>>(
-    context: ApiSpan,
+    spanOrContext: ApiSpan | Context,
     headers: T = {} as T,
   ): T {
+    const spanContext =
+      typeof (spanOrContext as ApiSpan).spanContext === "function"
+        ? (spanOrContext as ApiSpan).spanContext()
+        : trace.getSpanContext(spanOrContext as Context);
+    if (!spanContext || !isSpanContextValid(spanContext)) {
+      return headers;
+    }
+    for (const key of Object.keys(headers)) {
+      const lowerKey = key.toLowerCase();
+      if (lowerKey === "traceparent" || lowerKey === "tracestate") {
+        delete (headers as Record<string, unknown>)[key];
+      }
+    }
     StandardTracer.PROPAGATOR.inject(
-      trace.setSpanContext(ROOT_CONTEXT, context.spanContext()),
+      trace.setSpanContext(ROOT_CONTEXT, spanContext),
       headers,
       defaultTextMapSetter,
     );
