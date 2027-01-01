@@ -21,7 +21,7 @@ import type {
   ConfigOTelInterface,
   TraceSampler,
 } from "./models/ConfigOTelInterface";
-import { StandardTracer } from "./StandardTracer";
+import { sanitizeSpanName, StandardTracer } from "./StandardTracer";
 
 jest.mock("@opentelemetry/exporter-trace-otlp-http", () => {
   const { ExportResultCode } = jest.requireActual<
@@ -246,6 +246,19 @@ describe("StandardTracer", () => {
         expect(batchProcessorOptions()).toHaveLength(1);
       },
     );
+  });
+
+  describe("sanitizeSpanName", () => {
+    it("preserves allowed characters", () => {
+      expect(sanitizeSpanName("GET-/api/files/v1_2:42")).toBe(
+        "GET-/api/files/v1_2_42",
+      );
+    });
+
+    it("replaces every disallowed character without collapsing", () => {
+      expect(sanitizeSpanName("a b:c!d@e")).toBe("a_b_c_d_e");
+      expect(sanitizeSpanName("")).toBe("");
+    });
   });
 
   describe("startSpan", () => {

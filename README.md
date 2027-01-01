@@ -156,12 +156,14 @@ span.end();
 
 **Methods:**
 
-- `startSpan(name, parentSpan?, options?)` — Creates a span and returns the SDK `Span` from `@opentelemetry/sdk-trace`. Span names are sanitized to `[a-zA-Z0-9-_/]`. `parentSpan` accepts any API `Span` (for example from `trace.getSpan(context)` or `trace.wrapSpanContext(...)`), so callers need no cast. `options` is the full OpenTelemetry API `SpanOptions`: `kind`, `attributes`, `links`, `startTime` and `root`. `links` and `startTime` can only be set at span creation, not afterwards; `attributes` can also be added after creation with `span.setAttribute(...)`. When neither `parentSpan` nor `options` is given, the span is `SpanKind.INTERNAL` and carries `http.request.method=BACKEND` and a synthetic `http.route` attribute with the value `${serviceName}-${version}-${sanitizedSpanName}`. Passing a `parentSpan`, an `options` object (e.g. `{ kind: SpanKind.SERVER }`), or both forwards them to the OpenTelemetry SDK instead and skips those synthetic attributes, because the caller then describes the span itself. Generic HTTP dashboards that group by `http.request.method`/`http.route` count these spans as `BACKEND` requests with a synthetic route; this is intentional and consumed by otel-light.
+- `startSpan(name, parentSpan?, options?)` — Creates a span and returns the SDK `Span` from `@opentelemetry/sdk-trace`. Span names are sanitized by `sanitizeSpanName` to `[a-zA-Z0-9-_/]`. `parentSpan` accepts any API `Span` (for example from `trace.getSpan(context)` or `trace.wrapSpanContext(...)`), so callers need no cast. `options` is the full OpenTelemetry API `SpanOptions`: `kind`, `attributes`, `links`, `startTime` and `root`. `links` and `startTime` can only be set at span creation, not afterwards; `attributes` can also be added after creation with `span.setAttribute(...)`. When neither `parentSpan` nor `options` is given, the span is `SpanKind.INTERNAL` and carries `http.request.method=BACKEND` and a synthetic `http.route` attribute with the value `${serviceName}-${version}-${sanitizedSpanName}`. Passing a `parentSpan`, an `options` object (e.g. `{ kind: SpanKind.SERVER }`), or both forwards them to the OpenTelemetry SDK instead and skips those synthetic attributes, because the caller then describes the span itself. Generic HTTP dashboards that group by `http.request.method`/`http.route` count these spans as `BACKEND` requests with a synthetic route; this is intentional and consumed by otel-light.
 - `withSpan(name, fn, options?)` — Runs `fn(span)` with a span created by `startSpan(name, undefined, options)` set as the active span (`context.with(trace.setSpan(context.active(), span), ...)`), so nested `startSpan`/`withSpan` calls inherit it as parent. Span name sanitization, active-context parent inheritance and the `startSpan` defaults apply: without `options`, the synthetic `http.request.method=BACKEND`/`http.route` attributes are set; passing `options` opts out. The span ends exactly once when `fn` returns or throws, and when a returned Promise resolves or rejects (async callbacks are supported). Sync return values are returned unchanged, async results preserve the resolved value or rejection, and errors are re-thrown; the helper does not set error status or record exceptions automatically (matching OpenTelemetry `startActiveSpan` semantics).
 - `static extractHttpHeader<T extends object = Record<string, string | string[] | undefined>>(headers)` — Extracts the W3C trace context from incoming HTTP headers (for example `req.headers` in Node or a webhook payload header map) and returns a `Context` rooted at `ROOT_CONTEXT` carrying the remote parent span. Header names are matched case-insensitively, string values are used as-is, string-array values are joined with `,`, and non-string/`undefined` entries are skipped. Missing or malformed headers return an empty context without throwing. Only W3C trace context (`traceparent`/`tracestate`) is extracted; baggage is ignored, mirroring `updateHttpHeader`.
 - `static updateHttpHeader<T extends object = Record<string, string>>(spanOrContext, headers?)` — Injects the W3C trace context of `spanOrContext` into an HTTP headers object for propagation to downstream services, and returns that same object (a new one when omitted). `spanOrContext` accepts an OpenTelemetry API `Span` **or** a `Context` (such as the one returned by `extractHttpHeader`); the span context is resolved with `Span.spanContext()` or `trace.getSpanContext(ctx)`. Any existing header key whose lowercased name is `traceparent` or `tracestate` is removed before injecting, so a single lowercase pair is produced even when the target headers contain case variants. Only `traceparent` and `tracestate` are injected: the propagation context is built from the span alone, so baggage and other active-context values are **not** propagated and an existing `baggage` header is left untouched. When the `Context` carries no span (or the span context is invalid), nothing is injected and `headers` is returned unchanged.
 - `shutdown()` — Flushes buffered spans and shuts the tracer provider down. Idempotent.
 - `forceFlush()` — Flushes buffered spans to the collector without shutting the provider down; resolves immediately when no collector is configured or after `shutdown()`. Use it at checkpoints in short-lived jobs and serverless handlers.
+
+The named export `sanitizeSpanName(name: string): string` applies the same sanitisation as `startSpan` and the deferred-span helpers: every character outside `[a-zA-Z0-9-_/]` is replaced with `_` (for example `"GET-/api/files/:id"` → `"GET-/api/files/_id"`). Import it from `@devopsplaybook.io/otel-utils` instead of duplicating the regex.
 
 ```typescript
 import { SpanKind } from "@opentelemetry/api";
@@ -204,6 +206,31 @@ const parentContext = StandardTracer.extractHttpHeader(incomingHeaders);
 const outgoingHeaders = StandardTracer.updateHttpHeader(parentContext, {
   "content-type": "application/json",
 });
+```
+
+**Deferred spans (background work)**
+
+`runWithDeferredSpan(tracer, name, fn, options?)` and `runWithDeferredSpanAsync(tracer, name, fn, options?)` run a background operation (scheduler tick, poll, sweep) without creating a span: `fn` receives `undefined` as span, so helpers that accept an optional span run untraced. A backdated root span (`startTime` set to the operation start, name sanitised with `sanitizeSpanName`) is emitted only when `isInteresting(result)` returns `true`, the operation took at least `slowThresholdMs` (default `100` ms, exported as `DEFAULT_DEFERRED_SPAN_SLOW_THRESHOLD_MS`; invalid values fall back to the default), or `fn` throws. On a throw the span gets `SpanStatusCode.ERROR`, the error message and `recordException` (non-`Error` throws are normalised to `Error`), and the error is re-thrown (or the promise rejected). Telemetry is best-effort: a failing tracer, span or attributes callback never changes the operation result or masks its error. No OpenTelemetry metric is emitted.
+
+`DeferredSpanOptions<T>`:
+
+- `isInteresting?: (result: T) => boolean` — emit the span when the result matches (for example work was done).
+- `slowThresholdMs?: number` — emit the span when the operation took at least this many milliseconds (default `100` ms).
+- `attributes?: Attributes | ((result: T) => Attributes)` — static attributes, or a function deriving them from the result; the function is skipped when the operation throws.
+
+```typescript
+import { runWithDeferredSpanAsync } from "@devopsplaybook.io/otel-utils";
+
+const result = await runWithDeferredSpanAsync(
+  tracer,
+  "Cleanup: expired sessions",
+  async () => cleanupExpiredSessions(),
+  {
+    isInteresting: (result) => result.deleted > 0,
+    slowThresholdMs: 250,
+    attributes: (result) => ({ "cleanup.deleted": result.deleted }),
+  },
+);
 ```
 
 #### Trace sampling
