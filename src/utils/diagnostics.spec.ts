@@ -135,6 +135,41 @@ describe("diagnostics", () => {
       ).toEqual(["Bearer generic-secret", "generic-secret", "bearer-token"]);
     });
 
+    it("adds the trimmed bearer token so the token actually sent is redacted", () => {
+      expect(
+        collectRedactionSecrets({
+          OPENTELEMETRY_COLLECT_AUTHORIZATION_HEADER: "  padded-token  ",
+        }),
+      ).toEqual(["padded-token"]);
+    });
+
+    it("ignores a whitespace-only bearer token", () => {
+      expect(
+        collectRedactionSecrets({
+          OPENTELEMETRY_COLLECT_AUTHORIZATION_HEADER: "   ",
+        }),
+      ).toEqual([]);
+    });
+
+    it("redacts the trimmed token in the redacting logger output", () => {
+      const setLoggerSpy = jest.spyOn(diag, "setLogger");
+      const errorSpy = jest
+        .spyOn(console, "error")
+        .mockImplementation(() => {});
+
+      configureDiagnostics({
+        OPENTELEMETRY_DIAG_LOG_LEVEL: "error",
+        OPENTELEMETRY_COLLECT_AUTHORIZATION_HEADER: "  padded-token  ",
+      });
+
+      const logger = setLoggerSpy.mock.calls[0][0] as DiagLogger;
+      logger.error("authorization: Bearer padded-token");
+
+      const output = errorSpy.mock.calls[0][0] as string;
+      expect(output).toContain("[REDACTED]");
+      expect(output).not.toContain("padded-token");
+    });
+
     it("ignores missing, blank and non-string values", () => {
       expect(collectRedactionSecrets({})).toEqual([]);
       expect(

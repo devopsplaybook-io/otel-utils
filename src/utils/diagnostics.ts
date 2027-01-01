@@ -45,7 +45,7 @@ export function collectRedactionSecrets(
       secrets.add(value);
     }
   };
-  addSecret(config.OPENTELEMETRY_COLLECT_AUTHORIZATION_HEADER);
+  addSecret(config.OPENTELEMETRY_COLLECT_AUTHORIZATION_HEADER?.trim());
   const headers = config.OPENTELEMETRY_COLLECTOR_HTTP_HEADERS as unknown;
   if (
     typeof headers === "object" &&

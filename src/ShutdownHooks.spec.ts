@@ -196,6 +196,29 @@ describe("registerShutdownHooks", () => {
     }
   });
 
+  it.each([2_147_483_647, 2_147_483_648, 1e15])(
+    "clamps the shutdown timeout of %p ms to the Node timer cap",
+    async (timeoutMillis) => {
+      const setTimeoutSpy = jest.spyOn(global, "setTimeout");
+      const provider = { shutdown: jest.fn().mockResolvedValue(undefined) };
+
+      const cleanup = registerShutdownHooks([provider], {
+        timeoutMillis,
+        exit: false,
+      });
+      try {
+        process.emit("SIGTERM");
+        await flushMicrotasks();
+
+        expect(setTimeoutSpy).toHaveBeenCalledTimes(1);
+        expect(setTimeoutSpy.mock.calls[0]?.[1]).toBe(2_147_483_647);
+      } finally {
+        cleanup();
+        setTimeoutSpy.mockRestore();
+      }
+    },
+  );
+
   it("ignores a late timeout callback invoked after the shutdown already settled", async () => {
     const exitSpy = jest
       .spyOn(process, "exit")

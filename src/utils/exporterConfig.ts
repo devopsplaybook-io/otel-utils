@@ -5,7 +5,7 @@ import {
   isValidHeaderValue,
   normalizeCompression,
   normalizeHeaders,
-  normalizePositiveInteger,
+  normalizeTimerMillis,
   validateCollectorUrl,
 } from "./configValidation";
 
@@ -23,7 +23,8 @@ export function buildCollectorExporterOptions(
 ): CollectorExporterOptions {
   validateCollectorUrl(url, variableName);
 
-  const authorization = config.OPENTELEMETRY_COLLECT_AUTHORIZATION_HEADER;
+  const authorization =
+    config.OPENTELEMETRY_COLLECT_AUTHORIZATION_HEADER?.trim();
   if (authorization) {
     if (containsControlCharacters(authorization)) {
       throw new Error(
@@ -61,7 +62,7 @@ export function buildCollectorExporterOptions(
   return {
     url,
     headers,
-    timeoutMillis: normalizePositiveInteger(
+    timeoutMillis: normalizeTimerMillis(
       config.OPENTELEMETRY_COLLECTOR_HTTP_TIMEOUT_MILLIS,
       10000,
     ),

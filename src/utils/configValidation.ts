@@ -50,6 +50,11 @@ function coerceFiniteNumber(value: unknown): number | undefined {
 
 const HEADER_NAME_TOKEN_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 
+// Node timers use a 32-bit signed integer for the delay: larger values emit
+// TimeoutOverflowWarning and fire after ~1 ms instead of waiting.
+export const MAX_TIMER_MILLIS = 2_147_483_647;
+export const MAX_EXPORT_INTERVAL_SECONDS = Math.floor(MAX_TIMER_MILLIS / 1000);
+
 export function containsControlCharacters(value: string): boolean {
   for (let index = 0; index < value.length; index += 1) {
     if (value.charCodeAt(index) <= 0x1f || value.charCodeAt(index) === 0x7f) {
@@ -153,7 +158,12 @@ export function normalizeResourceAttributes(
         `[otel-utils] OPENTELEMETRY_RESOURCE_ATTRIBUTES["${name}"] must be a string, number or boolean`,
       );
     }
-    attributes[name] = attributeValue;
+    Object.defineProperty(attributes, name, {
+      value: attributeValue,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
   }
   return attributes;
 }
@@ -182,7 +192,7 @@ export function normalizeExportIntervalSeconds(
   if (seconds === undefined) {
     return defaultSeconds;
   }
-  return Math.max(1, seconds);
+  return Math.min(MAX_EXPORT_INTERVAL_SECONDS, Math.max(1, seconds));
 }
 
 export function normalizePositiveInteger(
@@ -194,6 +204,16 @@ export function normalizePositiveInteger(
     return defaultValue;
   }
   return integer;
+}
+
+export function normalizeTimerMillis(
+  value: unknown,
+  defaultValue: number,
+): number {
+  return Math.min(
+    normalizePositiveInteger(value, defaultValue),
+    MAX_TIMER_MILLIS,
+  );
 }
 
 export function normalizeConsoleLogMode(value: unknown): ConsoleLogMode {
@@ -266,7 +286,12 @@ export function normalizeHeaders(value: unknown): Record<string, string> {
         `[otel-utils] OPENTELEMETRY_COLLECTOR_HTTP_HEADERS["${name}"] must contain only ISO-8859-1 characters allowed in an HTTP header value`,
       );
     }
-    headers[name] = headerValue;
+    Object.defineProperty(headers, name, {
+      value: headerValue,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
   }
   return headers;
 }
@@ -283,6 +308,12 @@ export function normalizeCompression(value: unknown): Compression {
   return "none";
 }
 
+/**
+ * Clamps the metrics export timeout to the export interval so
+ * `PeriodicExportingMetricReader` always receives timeout <= interval.
+ * Both inputs are expected to be normalized (capped at `MAX_TIMER_MILLIS`),
+ * so the result is always a valid Node timer value.
+ */
 export function resolveMetricExportTimeout(
   timeoutMillis: number,
   intervalMillis: number,

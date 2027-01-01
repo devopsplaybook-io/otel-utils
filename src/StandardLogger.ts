@@ -18,6 +18,7 @@ import {
   normalizeExportIntervalSeconds,
   normalizeLogLevel,
   normalizePositiveInteger,
+  normalizeTimerMillis,
   validateServiceIdentity,
 } from "./utils/configValidation";
 import { ModuleLogger, type LogAttributes } from "./ModuleLogger";
@@ -121,7 +122,7 @@ export class StandardLogger implements StandardLoggerInterface {
               config.OPENTELEMETRY_COLLECTOR_EXPORT_LOGS_MAX_BATCH_SIZE,
               512,
             ),
-            exportTimeoutMillis: normalizePositiveInteger(
+            exportTimeoutMillis: normalizeTimerMillis(
               config.OPENTELEMETRY_COLLECTOR_EXPORT_LOGS_TIMEOUT_MILLIS,
               30000,
             ),

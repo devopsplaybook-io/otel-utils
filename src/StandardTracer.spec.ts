@@ -861,6 +861,34 @@ describe("StandardTracer", () => {
       },
     );
 
+    it.each([2_147_484, 1e12, "2147484"])(
+      "clamps the trace export interval of %p seconds to the timer cap",
+      (interval) => {
+        makeTracer({
+          ...tracerConfig("batch-service", "https://collector/v1/traces"),
+          OPENTELEMETRY_COLLECTOR_EXPORT_TRACES_INTERVAL_SECONDS: interval,
+        });
+
+        expect(batchProcessorOptions()[0]).toEqual(
+          expect.objectContaining({ scheduledDelayMillis: 2_147_483_000 }),
+        );
+      },
+    );
+
+    it.each([2_147_483_648, 1e15, "2147483648"])(
+      "clamps the trace export timeout of %p ms to the timer cap",
+      (timeout) => {
+        makeTracer({
+          ...tracerConfig("batch-service", "https://collector/v1/traces"),
+          OPENTELEMETRY_COLLECTOR_EXPORT_TRACES_TIMEOUT_MILLIS: timeout,
+        });
+
+        expect(batchProcessorOptions()[0]).toEqual(
+          expect.objectContaining({ exportTimeoutMillis: 2_147_483_647 }),
+        );
+      },
+    );
+
     it("falls back to the documented defaults for invalid batch values", () => {
       makeTracer({
         ...tracerConfig("batch-service", "https://collector/v1/traces"),
