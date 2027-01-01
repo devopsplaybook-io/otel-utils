@@ -663,6 +663,56 @@ describe("StandardMeter", () => {
       await meter.shutdown();
     });
 
+    it.each([2_147_483_648, 1e15, "2147483648"])(
+      "clamps the metric export timeout of %p ms to the timer cap",
+      async (timeout) => {
+        const meter = makeMeter({
+          ...meterConfig("metric-service", "https://collector/v1/metrics"),
+          OPENTELEMETRY_COLLECTOR_EXPORT_METRICS_TIMEOUT_MILLIS: timeout,
+        });
+
+        expect(metricReaderOptions()[0]).toEqual({
+          exporter: expect.anything(),
+          exportIntervalMillis: 60000,
+          exportTimeoutMillis: 60000,
+        });
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+        await meter.shutdown();
+      },
+    );
+
+    it("clamps both the interval and the timeout to the timer cap consistently", async () => {
+      const meter = makeMeter({
+        ...meterConfig("metric-service", "https://collector/v1/metrics"),
+        OPENTELEMETRY_COLLECTOR_EXPORT_METRICS_INTERVAL_SECONDS: 2_147_483,
+        OPENTELEMETRY_COLLECTOR_EXPORT_METRICS_TIMEOUT_MILLIS: 2_147_483_648,
+      });
+
+      expect(metricReaderOptions()[0]).toEqual({
+        exporter: expect.anything(),
+        exportIntervalMillis: 2_147_483_000,
+        exportTimeoutMillis: 2_147_483_000,
+      });
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      await meter.shutdown();
+    });
+
+    it("never exceeds the timer cap when the timeout is at the cap and the interval is huge", async () => {
+      const meter = makeMeter({
+        ...meterConfig("metric-service", "https://collector/v1/metrics"),
+        OPENTELEMETRY_COLLECTOR_EXPORT_METRICS_INTERVAL_SECONDS: 1e12,
+        OPENTELEMETRY_COLLECTOR_EXPORT_METRICS_TIMEOUT_MILLIS: 2_147_483_647,
+      });
+
+      expect(metricReaderOptions()[0]).toEqual({
+        exporter: expect.anything(),
+        exportIntervalMillis: 2_147_483_000,
+        exportTimeoutMillis: 2_147_483_000,
+      });
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      await meter.shutdown();
+    });
+
     it("falls back to the default timeout for invalid values", async () => {
       const meter = makeMeter({
         ...meterConfig("metric-service", "https://collector/v1/metrics"),
@@ -705,6 +755,26 @@ describe("StandardMeter", () => {
           (metricReaderOptions()[0] as { exportIntervalMillis: number })
             .exportIntervalMillis,
         ).toBe(1000);
+        await meter.shutdown();
+      },
+    );
+
+    it.each([2_147_484, 1e12, "2147484", 2_147_483.9])(
+      "clamps the export interval of %p seconds to the timer cap",
+      async (interval) => {
+        const meter = makeMeter({
+          ...meterConfig("metric-service", "http://collector:4318/v1/metrics"),
+          OPENTELEMETRY_COLLECTOR_EXPORT_METRICS_INTERVAL_SECONDS: interval,
+        });
+
+        expect(
+          (metricReaderOptions()[0] as { exportIntervalMillis: number })
+            .exportIntervalMillis,
+        ).toBe(2_147_483_000);
+        expect(
+          (metricReaderOptions()[0] as { exportTimeoutMillis: number })
+            .exportTimeoutMillis,
+        ).toBe(30_000);
         await meter.shutdown();
       },
     );

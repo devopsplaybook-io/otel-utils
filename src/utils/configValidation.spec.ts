@@ -1,5 +1,7 @@
 import type { ConfigOTelInterface } from "../models/ConfigOTelInterface";
 import {
+  MAX_EXPORT_INTERVAL_SECONDS,
+  MAX_TIMER_MILLIS,
   normalizeCompression,
   normalizeConsoleLogMode,
   normalizeDiagLogLevel,
@@ -9,6 +11,7 @@ import {
   normalizeOptionalIdentityValue,
   normalizePositiveInteger,
   normalizeResourceAttributes,
+  normalizeTimerMillis,
   resolveMetricExportTimeout,
   resolveTraceSampler,
   validateCollectorUrl,
@@ -132,6 +135,58 @@ describe("configValidation", () => {
     it("keeps values of at least one second", () => {
       expect(normalizeExportIntervalSeconds(1, 60)).toBe(1);
       expect(normalizeExportIntervalSeconds(5, 60)).toBe(5);
+    });
+
+    it("clamps values above the maximum interval", () => {
+      expect(MAX_EXPORT_INTERVAL_SECONDS).toBe(2_147_483);
+      expect(normalizeExportIntervalSeconds(2_147_483, 60)).toBe(2_147_483);
+      expect(normalizeExportIntervalSeconds(2_147_484, 60)).toBe(2_147_483);
+      expect(normalizeExportIntervalSeconds(2_147_483.9, 60)).toBe(2_147_483);
+      expect(normalizeExportIntervalSeconds(1e12, 60)).toBe(2_147_483);
+      expect(normalizeExportIntervalSeconds(Number.MAX_SAFE_INTEGER, 60)).toBe(
+        2_147_483,
+      );
+    });
+
+    it("clamps numeric strings above the maximum interval", () => {
+      expect(normalizeExportIntervalSeconds("2147483", 60)).toBe(2_147_483);
+      expect(normalizeExportIntervalSeconds("2147484", 60)).toBe(2_147_483);
+      expect(normalizeExportIntervalSeconds(" 2147484 ", 60)).toBe(2_147_483);
+    });
+  });
+
+  describe("normalizeTimerMillis", () => {
+    it("returns the default for missing or invalid values", () => {
+      expect(normalizeTimerMillis(undefined, 10000)).toBe(10000);
+      expect(normalizeTimerMillis(NaN, 10000)).toBe(10000);
+      expect(normalizeTimerMillis(Infinity, 10000)).toBe(10000);
+      expect(normalizeTimerMillis(0, 10000)).toBe(10000);
+      expect(normalizeTimerMillis(-1, 10000)).toBe(10000);
+      expect(normalizeTimerMillis(1.5, 10000)).toBe(10000);
+      expect(normalizeTimerMillis("abc", 10000)).toBe(10000);
+    });
+
+    it("keeps positive integer values at or below the cap", () => {
+      expect(normalizeTimerMillis(1, 10000)).toBe(1);
+      expect(normalizeTimerMillis(1024, 10000)).toBe(1024);
+      expect(normalizeTimerMillis(MAX_TIMER_MILLIS, 10000)).toBe(
+        MAX_TIMER_MILLIS,
+      );
+      expect(MAX_TIMER_MILLIS).toBe(2_147_483_647);
+    });
+
+    it("clamps values above the cap", () => {
+      expect(normalizeTimerMillis(2_147_483_648, 10000)).toBe(MAX_TIMER_MILLIS);
+      expect(normalizeTimerMillis(Number.MAX_SAFE_INTEGER, 10000)).toBe(
+        MAX_TIMER_MILLIS,
+      );
+      expect(normalizeTimerMillis(1e25, 10000)).toBe(MAX_TIMER_MILLIS);
+    });
+
+    it("coerces numeric strings and clamps them", () => {
+      expect(normalizeTimerMillis("2147483647", 10000)).toBe(MAX_TIMER_MILLIS);
+      expect(normalizeTimerMillis("2147483648", 10000)).toBe(MAX_TIMER_MILLIS);
+      expect(normalizeTimerMillis(" 1024 ", 10000)).toBe(1024);
     });
   });
 
@@ -291,6 +346,48 @@ describe("configValidation", () => {
       expect(normalizeHeaders(input)).toEqual(input);
     });
 
+    it.each(["__proto__", "constructor", "prototype"])(
+      "preserves the %p header name as an own data property",
+      (name) => {
+        const input = Object.defineProperty({}, name, {
+          value: "value",
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        }) as Record<string, string>;
+        input["X-Good"] = "y";
+
+        const result = normalizeHeaders(input);
+
+        expect(Object.keys(result).sort()).toEqual([name, "X-Good"].sort());
+        expect(Object.getOwnPropertyDescriptor(result, name)).toEqual({
+          value: "value",
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+        expect(Object.getPrototypeOf(result)).toBe(Object.prototype);
+        expect(Object.prototype.hasOwnProperty.call(result, name)).toBe(true);
+        expect(result[name]).toBe("value");
+        expect(result["X-Good"]).toBe("y");
+      },
+    );
+
+    it("preserves keys parsed from JSON including __proto__", () => {
+      const input = JSON.parse('{"__proto__":"x","X-Good":"y"}') as Record<
+        string,
+        string
+      >;
+      const result = normalizeHeaders(input);
+
+      expect(Object.keys(result).sort()).toEqual(
+        ["X-Good", "__proto__"].sort(),
+      );
+      expect(result.__proto__).toBe("x");
+      expect(Object.getPrototypeOf(result)).toBe(Object.prototype);
+      expect(({} as Record<string, unknown>).x).toBeUndefined();
+    });
+
     it.each(["X Foo", "", "X:Bad", "X-Bad\nName", "X-é", "X\tName"])(
       "rejects invalid header names naming the field: %p",
       (name) => {
@@ -329,6 +426,13 @@ describe("configValidation", () => {
       expect(resolveMetricExportTimeout(10000, 60000)).toBe(10000);
       expect(resolveMetricExportTimeout(5000, 5000)).toBe(5000);
       expect(warnSpy).not.toHaveBeenCalled();
+    });
+
+    it("stays under the timer cap when both inputs are capped", () => {
+      expect(resolveMetricExportTimeout(MAX_TIMER_MILLIS, 2_147_483_000)).toBe(
+        2_147_483_000,
+      );
+      expect(warnSpy).toHaveBeenCalledTimes(1);
     });
 
     it("clamps a timeout above the interval and warns once", () => {
@@ -456,6 +560,45 @@ describe("configValidation", () => {
           "[otel-utils] OPENTELEMETRY_RESOURCE_ATTRIBUTES must be an object mapping attribute names to string, number or boolean values",
         );
       }
+    });
+
+    it.each(["__proto__", "constructor", "prototype"])(
+      "preserves the %p attribute name as an own data property",
+      (name) => {
+        const input = Object.defineProperty({}, name, {
+          value: "v",
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        }) as Record<string, string>;
+        input.k = "v";
+
+        const result = normalizeResourceAttributes(input);
+
+        expect(Object.keys(result).sort()).toEqual([name, "k"].sort());
+        expect(Object.getOwnPropertyDescriptor(result, name)).toEqual({
+          value: "v",
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+        expect(Object.getPrototypeOf(result)).toBe(Object.prototype);
+        expect(Object.prototype.hasOwnProperty.call(result, name)).toBe(true);
+        expect(result[name]).toBe("v");
+      },
+    );
+
+    it("preserves keys parsed from JSON including __proto__", () => {
+      const input = JSON.parse('{"__proto__":"v","k":"v"}') as Record<
+        string,
+        string
+      >;
+      const result = normalizeResourceAttributes(input);
+
+      expect(Object.keys(result).sort()).toEqual(["__proto__", "k"].sort());
+      expect(result.__proto__).toBe("v");
+      expect(Object.getPrototypeOf(result)).toBe(Object.prototype);
+      expect(({} as Record<string, unknown>).v).toBeUndefined();
     });
 
     it.each([{ nested: {} }, NaN, Infinity, null])(

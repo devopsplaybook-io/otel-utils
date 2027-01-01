@@ -31,6 +31,7 @@ import type { ConfigOTelInterface } from "./models/ConfigOTelInterface";
 import {
   normalizeExportIntervalSeconds,
   normalizePositiveInteger,
+  normalizeTimerMillis,
   resolveTraceSampler,
   validateServiceIdentity,
 } from "./utils/configValidation";
@@ -151,7 +152,7 @@ export class StandardTracer {
             config.OPENTELEMETRY_COLLECTOR_EXPORT_TRACES_MAX_BATCH_SIZE,
             512,
           ),
-          exportTimeoutMillis: normalizePositiveInteger(
+          exportTimeoutMillis: normalizeTimerMillis(
             config.OPENTELEMETRY_COLLECTOR_EXPORT_TRACES_TIMEOUT_MILLIS,
             30000,
           ),

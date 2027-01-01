@@ -1,4 +1,4 @@
-import { normalizePositiveInteger } from "./utils/configValidation";
+import { normalizeTimerMillis } from "./utils/configValidation";
 
 export interface ShutdownableInterface {
   shutdown(): Promise<void>;
@@ -12,7 +12,8 @@ export interface RegisterShutdownHooksOptions {
   signals?: NodeJS.Signals[];
   /**
    * Upper bound of the flush, in milliseconds. Defaults to 10 000 ms; invalid
-   * values fall back to the default.
+   * values fall back to the default, and values above 2 147 483 647 ms are
+   * clamped to that maximum.
    */
   timeoutMillis?: number;
   /**
@@ -99,7 +100,7 @@ export function registerShutdownHooks(
   options: RegisterShutdownHooksOptions = {},
 ): () => void {
   const signals = [...new Set(options.signals ?? DEFAULT_SIGNALS)];
-  const timeoutMillis = normalizePositiveInteger(
+  const timeoutMillis = normalizeTimerMillis(
     options.timeoutMillis,
     DEFAULT_TIMEOUT_MILLIS,
   );

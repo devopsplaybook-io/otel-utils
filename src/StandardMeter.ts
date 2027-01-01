@@ -23,6 +23,7 @@ import { ConfigOTelInterface } from "./models/ConfigOTelInterface";
 import {
   normalizeExportIntervalSeconds,
   normalizePositiveInteger,
+  normalizeTimerMillis,
   resolveMetricExportTimeout,
   validateServiceIdentity,
 } from "./utils/configValidation";
@@ -104,7 +105,7 @@ export class StandardMeter {
             exporter: metricExporter,
             exportIntervalMillis,
             exportTimeoutMillis: resolveMetricExportTimeout(
-              normalizePositiveInteger(
+              normalizeTimerMillis(
                 config.OPENTELEMETRY_COLLECTOR_EXPORT_METRICS_TIMEOUT_MILLIS,
                 30000,
               ),

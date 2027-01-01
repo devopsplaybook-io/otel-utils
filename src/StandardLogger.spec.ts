@@ -502,6 +502,40 @@ describe("StandardLogger", () => {
       },
     );
 
+    it.each([2_147_484, 1e12, "2147484"])(
+      "clamps the log export interval of %p seconds to the timer cap",
+      async (interval) => {
+        const logger = makeLogger();
+        await logger.initOTel({
+          ...collectorConfig("http://collector/v1/logs"),
+          OPENTELEMETRY_COLLECTOR_EXPORT_LOGS_INTERVAL_SECONDS: interval,
+        });
+
+        expect(
+          (batchProcessorOptions()[0] as { scheduledDelayMillis: number })
+            .scheduledDelayMillis,
+        ).toBe(2_147_483_000);
+        await logger.shutdown();
+      },
+    );
+
+    it.each([2_147_483_648, 1e15, "2147483648"])(
+      "clamps the log export timeout of %p ms to the timer cap",
+      async (timeout) => {
+        const logger = makeLogger();
+        await logger.initOTel({
+          ...collectorConfig("http://collector/v1/logs"),
+          OPENTELEMETRY_COLLECTOR_EXPORT_LOGS_TIMEOUT_MILLIS: timeout,
+        });
+
+        expect(
+          (batchProcessorOptions()[0] as { exportTimeoutMillis: number })
+            .exportTimeoutMillis,
+        ).toBe(2_147_483_647);
+        await logger.shutdown();
+      },
+    );
+
     it("falls back to the default delay for a NaN interval", async () => {
       const logger = makeLogger();
       await logger.initOTel({
